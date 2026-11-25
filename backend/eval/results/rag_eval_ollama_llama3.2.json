@@ -1,0 +1,303 @@
+{
+  "generated_at": "2026-11-23T22:17:27+00:00",
+  "dataset": {
+    "emails": 40,
+    "questions": 30,
+    "answerable": 25,
+    "unanswerable": 5
+  },
+  "config": {
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "vector_backend": "numpy exact cosine",
+    "top_k_chunks": 5,
+    "min_score": 0.25,
+    "llm": "ollama/llama3.2"
+  },
+  "definitions": {
+    "hit_rate_at_5": "answerable questions with a correct email among the top-5 retrieved chunks",
+    "mrr_at_5": "mean of 1/rank of the first correct email (retrieved emails in chunk order), 0 if absent",
+    "answer_rate": "answerable questions that got a grounded answer",
+    "citation_accuracy": "grounded answers whose cited ids are all correct ones",
+    "refusal_accuracy": "unanswerable questions that returned grounded=false"
+  },
+  "metrics": {
+    "hit_rate_at_5": 0.96,
+    "mrr_at_5": 0.9,
+    "answer_rate": 0.96,
+    "citation_accuracy": 0.708,
+    "refusal_accuracy": 1.0,
+    "llm_errors": 0
+  },
+  "per_question": [
+    {
+      "id": "q01",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.6604,
+      "grounded": true,
+      "cited_correct": false,
+      "latency_s": 47.69
+    },
+    {
+      "id": "q02",
+      "answerable": true,
+      "rank": null,
+      "top_score": 0.3963,
+      "grounded": false,
+      "cited_correct": false,
+      "latency_s": 25.86
+    },
+    {
+      "id": "q03",
+      "answerable": true,
+      "rank": 2,
+      "top_score": 0.5772,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 21.65
+    },
+    {
+      "id": "q04",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.5466,
+      "grounded": true,
+      "cited_correct": false,
+      "latency_s": 20.47
+    },
+    {
+      "id": "q05",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.7243,
+      "grounded": true,
+      "cited_correct": false,
+      "latency_s": 29.19
+    },
+    {
+      "id": "q06",
+      "answerable": true,
+      "rank": 2,
+      "top_score": 0.4284,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 41.0
+    },
+    {
+      "id": "q07",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.8066,
+      "grounded": true,
+      "cited_correct": false,
+      "latency_s": 26.93
+    },
+    {
+      "id": "q08",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.7168,
+      "grounded": true,
+      "cited_correct": false,
+      "latency_s": 19.77
+    },
+    {
+      "id": "q09",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.7324,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 18.4
+    },
+    {
+      "id": "q10",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.7359,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 22.78
+    },
+    {
+      "id": "q11",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.516,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 21.97
+    },
+    {
+      "id": "q12",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.6533,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 20.84
+    },
+    {
+      "id": "q13",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.5037,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 22.34
+    },
+    {
+      "id": "q14",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.7659,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 24.12
+    },
+    {
+      "id": "q15",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.8878,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 27.77
+    },
+    {
+      "id": "q16",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.5147,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 20.72
+    },
+    {
+      "id": "q17",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.7474,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 29.16
+    },
+    {
+      "id": "q18",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.5542,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 36.74
+    },
+    {
+      "id": "q19",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.6483,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 36.35
+    },
+    {
+      "id": "q20",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.8107,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 28.77
+    },
+    {
+      "id": "q21",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.5975,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 22.8
+    },
+    {
+      "id": "q22",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.6471,
+      "grounded": true,
+      "cited_correct": false,
+      "latency_s": 22.03
+    },
+    {
+      "id": "q23",
+      "answerable": true,
+      "rank": 2,
+      "top_score": 0.6383,
+      "grounded": true,
+      "cited_correct": false,
+      "latency_s": 17.06
+    },
+    {
+      "id": "q24",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.7498,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 20.82
+    },
+    {
+      "id": "q25",
+      "answerable": true,
+      "rank": 1,
+      "top_score": 0.6502,
+      "grounded": true,
+      "cited_correct": true,
+      "latency_s": 18.22
+    },
+    {
+      "id": "q26",
+      "answerable": false,
+      "rank": null,
+      "top_score": 0.4467,
+      "grounded": false,
+      "cited_correct": false,
+      "latency_s": 11.03
+    },
+    {
+      "id": "q27",
+      "answerable": false,
+      "rank": null,
+      "top_score": 0.2877,
+      "grounded": false,
+      "cited_correct": false,
+      "latency_s": 14.53
+    },
+    {
+      "id": "q28",
+      "answerable": false,
+      "rank": null,
+      "top_score": 0.4971,
+      "grounded": false,
+      "cited_correct": false,
+      "latency_s": 13.92
+    },
+    {
+      "id": "q29",
+      "answerable": false,
+      "rank": null,
+      "top_score": 0.3778,
+      "grounded": false,
+      "cited_correct": false,
+      "latency_s": 12.96
+    },
+    {
+      "id": "q30",
+      "answerable": false,
+      "rank": null,
+      "top_score": 0.3477,
+      "grounded": false,
+      "cited_correct": false,
+      "latency_s": 10.81
+    }
+  ]
+}

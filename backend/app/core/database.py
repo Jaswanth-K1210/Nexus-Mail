@@ -51,6 +51,11 @@ async def _create_indexes() -> None:
     if settings.email_retention_days > 0:
         await db.emails.create_index("received_at", expireAfterSeconds=settings.email_retention_days * 24 * 60 * 60)
 
+    # email_chunks collection (Ask your inbox / RAG vectors). Same retention as the emails they came from.
+    await db.email_chunks.create_index([("user_id", 1), ("email_id", 1)])
+    if settings.email_retention_days > 0:
+        await db.email_chunks.create_index("received_at", expireAfterSeconds=settings.email_retention_days * 24 * 60 * 60)
+
     # google_tokens collection (renamed from gmail_tokens per v3.1 spec)
     await db.google_tokens.create_index("user_id", unique=True)
 

@@ -14,6 +14,7 @@ from google.oauth2.credentials import Credentials
 from app.core.database import get_database
 from app.core.config import get_settings
 from app.services.auth_service import AuthService
+from app.services.rag_service import index_email_safely
 
 import structlog
 
@@ -143,6 +144,7 @@ class GmailService:
                 ).execute()
                 email_doc = self._parse_gmail_message(message, user_id)
                 await db.emails.insert_one(email_doc)
+                await index_email_safely(db, email_doc)
                 new_count += 1
             except Exception as e:
                 logger.warning(
@@ -255,6 +257,7 @@ class GmailService:
                 ).execute()
                 email_doc = self._parse_gmail_message(message, user_id)
                 await db.emails.insert_one(email_doc)
+                await index_email_safely(db, email_doc)
                 new_count += 1
             except Exception as e:
                 logger.warning(

@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     # --- Smart Routing ---
     ai_routing_enabled: bool = False  # When True, routes tasks to optimal provider
 
+    # --- Ask your inbox (RAG) ---
+    rag_vector_backend: str = "auto"  # "auto" (Atlas $vectorSearch if the URI is *.mongodb.net) | "atlas" | "numpy"
+    rag_min_score: float = 0.25  # best chunk cosine below this -> refuse without calling the LLM
+
     # --- Meeting Intelligence ---
     meeting_detection_confidence_threshold: float = 0.85
     suggested_slots_count: int = 3

@@ -236,6 +236,75 @@ GET  /api/agents/memory/{sender}    # Sender memory and episodes
 
 ---
 
+## 🔎 Ask your inbox (RAG)
+
+`POST /api/ask` with `{"question": "When is my flight to New York?"}` answers from **your own** emails only, with citations.
+
+```
+ingest (Gmail sync)  ──► sanitize body ─► 180-word chunks (30 overlap) ─► all-MiniLM-L6-v2 ─► db.email_chunks
+POST /api/ask ─► embed question ─► top-5 chunks WHERE user_id = me ─► best score < RAG_MIN_SCORE? ─► refuse
+                                                                   └► ai_provider (JSON: found, answer, cited ids)
+                                                                      └► keep only cited ids that were retrieved
+                                                                         none left? ─► refuse
+```
+
+- **Code:** `backend/app/services/rag_service.py` (embedder, chunking, vector search, answering), `backend/app/routes/ask_routes.py` (endpoint).
+- **Embeddings:** `all-MiniLM-L6-v2` (384-d) runs locally through [fastembed](https://github.com/qdrant/fastembed) (ONNX Runtime, no torch, ~90 MB model baked into the Docker image). Swap the model by implementing the one-method `Embedder` protocol. Chunks are 180 words because MiniLM truncates at 256 word-pieces.
+- **Vector search:** with an Atlas URI (`*.mongodb.net`) it uses `$vectorSearch` with a `user_id` pre-filter. Otherwise it scores that user's vectors in-process with numpy. Both return cosine similarity, so one threshold works for both. Force a backend with `RAG_VECTOR_BACKEND=atlas|numpy`.
+- **Grounding:** the LLM sees only the retrieved emails, is told to treat them as data, and must cite email ids. The server drops any cited id it didn't retrieve. If the best match is below `RAG_MIN_SCORE` (0.25), or no valid citation is left, the response is `grounded: false` with *"I couldn't find this in your emails."*
+- **Safety:** every query filters by the caller's `user_id` (`tests/test_ask.py::test_user_never_sees_another_users_emails`). Rate limit is 10/min. Logs record question length, top score, citation count and latency, never the question or email text. Embedder or LLM outages return a clean `503`. LLM failover follows `AI_ROUTING_ENABLED`. Chunks expire with the same TTL as emails.
+
+**Atlas setup (once).** The backfill creates the index automatically. To create it by hand: Atlas → your cluster → *Atlas Search* → *Create Search Index* → *Atlas Vector Search* → *JSON Editor*. Pick your `MONGODB_DATABASE`, collection `email_chunks`, name it `email_chunks_vector`, and paste the `definition` from [`backend/scripts/atlas_vector_index.json`](backend/scripts/atlas_vector_index.json). Or in mongosh: `db.email_chunks.createSearchIndex(<contents of that file>)`.
+
+**Backfill emails stored before this feature:**
+```bash
+cd backend && python -m scripts.backfill_embeddings          # all users; skips emails that already have vectors
+python -m scripts.backfill_embeddings --user <user_id> --reindex
+```
+
+**Eval:** 40 synthetic emails and 30 questions (25 answerable, 5 not answerable from the set) in `backend/eval/`.
+```bash
+cd backend && python -m eval.rag_eval                                        # LLM from .env
+AI_PROVIDER=ollama ENABLE_OLLAMA=true OLLAMA_MODEL=llama3.2 python -m eval.rag_eval  # local LLM
+python -m eval.rag_eval --no-llm                                             # retrieval only
+```
+
+Latest results, copied by script from `backend/eval/results/rag_eval_minilm.json` (definitions, top-1 scores, plus gold / retrieved / cited emails per question, are in that file). LLM `groq/openai/gpt-oss-120b`, synthetic data only:
+
+```json
+{
+  "generated_at": "2026-11-24T15:17:57+00:00",
+  "dataset": {
+    "emails": 40,
+    "questions": 30,
+    "answerable": 25,
+    "unanswerable": 5
+  },
+  "config": {
+    "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "query_prefix": "",
+    "vector_backend": "numpy exact cosine",
+    "top_k_chunks": 5,
+    "min_score": 0.25,
+    "llm": "groq/openai/gpt-oss-120b"
+  },
+  "metrics": {
+    "hit_rate_at_5": 0.96,
+    "mrr_at_5": 0.9,
+    "answer_rate": 0.96,
+    "citation_accuracy": 1.0,
+    "refusal_accuracy": 1.0,
+    "llm_errors": 0
+  }
+}
+```
+
+Embedding model comparison (MiniLM vs BGE-small) and the threshold analysis are in [`backend/eval/README.md`](backend/eval/README.md).
+
+Same eval with the small local model `ollama/llama3.2` (`backend/eval/results/rag_eval_ollama_llama3.2.json`, from before cited ids were saved): `metrics` = `{"hit_rate_at_5": 0.96, "mrr_at_5": 0.9, "answer_rate": 0.96, "citation_accuracy": 0.708, "refusal_accuracy": 1.0, "llm_errors": 0}`
+
+---
+
 ## 🚀 Quickstart
 
 ### 1. Clone the repository

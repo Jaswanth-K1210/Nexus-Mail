@@ -34,6 +34,7 @@ from app.routes.webhook_routes import router as webhook_router
 from app.routes.assistant_routes import router as assistant_router
 from app.routes.auto_reply_routes import router as auto_reply_router
 from app.routes.agent_routes import router as agent_router
+from app.routes.ask_routes import router as ask_router
 
 import structlog
 
@@ -108,6 +109,7 @@ def create_app() -> FastAPI:
     app.include_router(assistant_router, prefix="/api")
     app.include_router(auto_reply_router, prefix="/api")
     app.include_router(agent_router, prefix="/api")
+    app.include_router(ask_router, prefix="/api")
 
     # ─── Health Check ───
     @app.get("/health")
