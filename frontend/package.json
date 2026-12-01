@@ -13,6 +13,9 @@
     "coverage": "vitest run --coverage --coverage.include=src/hooks/useKeyboardShortcut.ts --coverage.include=src/components/CommandPalette.tsx"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
     "@types/dompurify": "^3.0.5",
     "@types/three": "^0.183.1",
     "axios": "^1.13.6",

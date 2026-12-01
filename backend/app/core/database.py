@@ -44,6 +44,8 @@ async def _create_indexes() -> None:
     await db.emails.create_index([("user_id", 1), ("is_processed", 1)])
     await db.emails.create_index([("user_id", 1), ("category", 1), ("received_at", -1)])
     await db.emails.create_index([("user_id", 1), ("is_meeting_invitation", 1)])
+    # Widget: top unread by priority_score
+    await db.emails.create_index([("user_id", 1), ("is_read", 1), ("priority_score", -1)])
     
     # Zero-Data SaaS Retention Protocol: Purge emails after configured days.
     # Set email_retention_days=0 to disable auto-deletion.
@@ -58,6 +60,10 @@ async def _create_indexes() -> None:
 
     # google_tokens collection (renamed from gmail_tokens per v3.1 spec)
     await db.google_tokens.create_index("user_id", unique=True)
+
+    # devices collection (home-screen widget tokens)
+    await db.devices.create_index("token_hash", unique=True)
+    await db.devices.create_index("user_id")
 
     # meeting_alerts collection
     await db.meeting_alerts.create_index(

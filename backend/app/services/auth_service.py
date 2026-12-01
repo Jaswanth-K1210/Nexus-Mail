@@ -24,11 +24,9 @@ class AuthService:
     def __init__(self):
         self.settings = get_settings()
 
-    def get_authorization_url(self, state: str | None = None) -> str:
-        """
-        Generate the Google OAuth consent URL.
-        Requests all scopes (Gmail + Calendar) in a single consent screen.
-        """
+    def _flow(self, redirect_uri: str | None = None) -> Flow:
+        """OAuth flow for the web client. redirect_uri defaults to the web app's callback."""
+        redirect_uri = redirect_uri or self.settings.google_redirect_uri
         flow = Flow.from_client_config(
             client_config={
                 "web": {
@@ -36,12 +34,20 @@ class AuthService:
                     "client_secret": self.settings.google_client_secret,
                     "auth_uri": "https://accounts.google.com/o/oauth2/auth",
                     "token_uri": "https://oauth2.googleapis.com/token",
-                    "redirect_uris": [self.settings.google_redirect_uri],
+                    "redirect_uris": [redirect_uri],
                 }
             },
             scopes=self.settings.google_oauth_scopes,
         )
-        flow.redirect_uri = self.settings.google_redirect_uri
+        flow.redirect_uri = redirect_uri
+        return flow
+
+    def get_authorization_url(self, state: str | None = None, redirect_uri: str | None = None) -> str:
+        """
+        Generate the Google OAuth consent URL.
+        Requests all scopes (Gmail + Calendar) in a single consent screen.
+        """
+        flow = self._flow(redirect_uri)
 
         auth_url, _ = flow.authorization_url(
             access_type="offline",
@@ -58,6 +64,7 @@ class AuthService:
         consent_given: bool = False,
         ip_address: str | None = None,
         user_agent: str | None = None,
+        redirect_uri: str | None = None,
     ) -> dict:
         """
         Handle the Google OAuth callback. Per v3.1 spec:
@@ -71,24 +78,14 @@ class AuthService:
             raise ValueError("Terms and conditions acceptance required")
 
         # Exchange authorization code for tokens
-        flow = Flow.from_client_config(
-            client_config={
-                "web": {
-                    "client_id": self.settings.google_client_id,
-                    "client_secret": self.settings.google_client_secret,
-                    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                    "token_uri": "https://oauth2.googleapis.com/token",
-                    "redirect_uris": [self.settings.google_redirect_uri],
-                }
-            },
-            scopes=self.settings.google_oauth_scopes,
-        )
-        flow.redirect_uri = self.settings.google_redirect_uri
+        flow = self._flow(redirect_uri)
         
         # Verify state if provided (CSRF protection)
         # In a stateless API, the frontend handles generating/storing the state.
         # Passing it here ensures it's part of the token exchange if required.
-        flow.fetch_token(code=code)
+        # The token exchange is a blocking HTTP call; keep it off the event loop.
+        import asyncio
+        await asyncio.to_thread(flow.fetch_token, code=code)
 
         credentials = flow.credentials
 
@@ -151,9 +148,13 @@ class AuthService:
 
     async def _get_user_info(self, credentials: Credentials) -> dict:
         """Fetch user profile from Google People API."""
-        service = build("oauth2", "v2", credentials=credentials)
-        user_info = service.userinfo().get().execute()
-        return user_info
+        import asyncio
+
+        def _fetch():
+            service = build("oauth2", "v2", credentials=credentials)
+            return service.userinfo().get().execute()
+
+        return await asyncio.to_thread(_fetch)
 
     async def _upsert_user(
         self,
@@ -214,12 +215,15 @@ class AuthService:
         token_doc = {
             "user_id": user_id,
             "access_token": encrypt_token(credentials.token),
-            "refresh_token": encrypt_token(credentials.refresh_token or ""),
             "token_expiry": credentials.expiry,
             "token_scopes": list(granted_scopes),
             "calendar_scope_granted": calendar_granted,
             "updated_at": now,
         }
+        # Google only returns a refresh token on some consents. Never overwrite
+        # a stored refresh token with an empty one, or background sync breaks.
+        if credentials.refresh_token:
+            token_doc["refresh_token"] = encrypt_token(credentials.refresh_token)
 
         await db.google_tokens.update_one(
             {"user_id": user_id},
@@ -245,7 +249,9 @@ class AuthService:
             return None
 
         access_token = decrypt_token(token_doc["access_token"])
-        refresh_token = decrypt_token(token_doc["refresh_token"])
+        refresh_token = (
+            decrypt_token(token_doc["refresh_token"]) if token_doc.get("refresh_token") else None
+        ) or None
 
         credentials = Credentials(
             token=access_token,
@@ -255,6 +261,14 @@ class AuthService:
             client_secret=self.settings.google_client_secret,
             scopes=token_doc.get("token_scopes", []),
         )
+        # Without an expiry, google-auth treats the token as never expiring and
+        # never refreshes it. Mongo returns naive UTC datetimes, which is what
+        # google-auth expects here.
+        expiry = token_doc.get("token_expiry")
+        if expiry is not None:
+            credentials.expiry = (
+                expiry.astimezone(timezone.utc).replace(tzinfo=None) if expiry.tzinfo else expiry
+            )
 
         # Refresh if expired
         if credentials.expired and credentials.refresh_token:

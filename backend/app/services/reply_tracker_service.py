@@ -76,7 +76,8 @@ class ReplyTrackerService:
                 "age": age,
                 "is_overdue": age.get("hours", 0) > 48,
                 "severity": email.get("severity", 3),
-                "summary": email.get("summary"),
+                # The pipeline stores the summary as ai_summary
+                "summary": email.get("ai_summary") or email.get("summary"),
                 "reply_draft": email.get("reply_draft"),
             })
 

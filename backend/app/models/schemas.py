@@ -52,7 +52,8 @@ class MeetingPlatform(str, Enum):
     OTHER = "other"
 
 
-class UserResponse(str, Enum):
+class MeetingUserResponse(str, Enum):
+    """Renamed from UserResponse: the name was shadowed by the user model below."""
     YES = "yes"
     NO = "no"
     SUGGEST = "suggest"

@@ -2,92 +2,238 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+  Nexus Mail design tokens — "airmail".
+  Cool paper, navy ink, and the red/blue of an airmail envelope.
+  Blue is the working accent (links, selection, primary actions);
+  red is reserved for "this needs you" (priority mail, risk).
+  Channels are space-separated RGB so Tailwind opacity modifiers work.
+*/
 @layer base {
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-
   :root {
-    /* War Room Dark Grey Theme */
-    --nexus-bg: #111318;
-    --nexus-card: rgba(30, 33, 40, 0.7);
-    --nexus-card-hover: rgba(40, 44, 53, 0.9);
-    --nexus-border: rgba(255, 255, 255, 0.08);
-    --nexus-text: #f1f5f9;
-    --nexus-text-muted: #94a3b8;
-    --nexus-shadow: rgba(0, 0, 0, 0.4);
+    --paper: 244 246 251;
+    --surface: 255 255 255;
+    --surface-hover: 250 251 254;
+    --sunk: 236 239 247;
+    --ink: 24 31 58;
+    --muted: 94 102 132;
+    --line: 220 225 237;
+    --air-blue: 43 72 168;
+    --air-red: 196 44 56;
+    --on-accent: 255 255 255;
+    --fg: 24 31 58;
+    --shadow: 24 31 58;
+    color-scheme: light;
   }
 
-  .light-theme {
-    /* Maintained for compatibility, but skewed slightly grey */
-    --nexus-bg: #f8fafc;
-    --nexus-card: rgba(255, 255, 255, 0.8);
-    --nexus-card-hover: rgba(255, 255, 255, 1);
-    --nexus-border: rgba(15, 23, 42, 0.1);
-    --nexus-text: #0f172a;
-    --nexus-text-muted: #64748b;
-    --nexus-shadow: rgba(0, 0, 0, 0.05);
+  .dark {
+    --paper: 15 20 37;
+    --surface: 22 29 51;
+    --surface-hover: 27 35 61;
+    --sunk: 12 16 31;
+    --ink: 231 235 246;
+    --muted: 150 158 190;
+    --line: 41 50 82;
+    --air-blue: 128 153 255;
+    --air-red: 255 112 118;
+    --on-accent: 12 16 31;
+    --fg: 255 255 255;
+    --shadow: 0 0 0;
+    color-scheme: dark;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
-    @apply bg-nexus-bg text-nexus-text antialiased overflow-x-hidden selection:bg-nexus-primary selection:text-black;
+    @apply bg-paper text-ink font-sans antialiased overflow-x-hidden;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  ::selection {
+    background: rgb(var(--air-blue) / 0.22);
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--air-blue));
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
 @layer components {
+  /* The one decorative device: the striped edge of an airmail envelope. */
+  .airmail {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgb(var(--air-red)) 0 10px,
+      transparent 10px 15px,
+      rgb(var(--air-blue)) 15px 25px,
+      transparent 25px 30px
+    );
+  }
 
-  /* Apple-inspired Glassmorphism Panel */
+  .panel {
+    @apply bg-surface border border-line rounded-xl shadow-glass;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium
+      border border-line bg-surface text-ink transition-colors
+      hover:bg-sunk disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply bg-airblue text-onaccent border-transparent hover:bg-airblue/90;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent hover:bg-sunk;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium
+      border border-line text-muted bg-surface transition-colors hover:text-ink;
+  }
+  .chip[aria-pressed='true'] {
+    @apply bg-ink text-paper border-ink;
+  }
+
+  .field {
+    @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink
+      placeholder:text-muted/70 focus:outline-none focus:border-airblue focus:ring-2 focus:ring-airblue/20;
+  }
+
+  .h-display {
+    @apply font-display text-ink;
+    letter-spacing: -0.02em;
+    /* Optical size follows the font size (browser default). Forcing 'opsz' 96
+       made every heading, even the small wordmark, render cramped. */
+    font-optical-sizing: auto;
+  }
+
+  /* Legacy class names still used by older screens, mapped onto the new tokens */
   .glass-panel {
-    @apply bg-nexus-card border border-nexus-border shadow-glass rounded-2xl transition-all duration-300;
+    @apply panel;
   }
-
-  .glass-panel:hover {
-    @apply bg-nexus-cardHover shadow-xl;
-  }
-
-  /* Glass Button */
   .glass-button {
-    @apply relative overflow-hidden bg-white/10 hover:bg-white/15 text-nexus-text font-medium py-3 px-6 rounded-full border border-nexus-border transition-all duration-300 transform active:scale-95 flex items-center justify-center gap-2;
+    @apply btn rounded-full;
   }
-
-  .light-theme .glass-button {
-    @apply bg-black/5 hover:bg-black/10 text-nexus-text border-black/10;
-  }
-
   .glass-button-primary {
-    @apply bg-nexus-primary/90 hover:bg-nexus-primary text-black font-semibold border-transparent;
-    box-shadow: 0 0 20px rgba(177, 158, 239, 0.3);
-  }
-
-  .glass-button-primary:hover {
-    box-shadow: 0 0 30px rgba(177, 158, 239, 0.5);
+    @apply btn-primary;
   }
 }
 
-/* Custom Scrollbar for sleekness */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* Thin scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line)) transparent;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+/* Rendered email HTML: keep sender styling contained and readable */
+.mail-html {
+  @apply text-ink;
+  overflow-wrap: anywhere;
 }
-
-::-webkit-scrollbar-thumb {
-  background: rgba(177, 158, 239, 0.2);
-  border-radius: 10px;
+.mail-html img {
+  max-width: 100%;
+  height: auto;
 }
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(177, 158, 239, 0.5);
+.mail-html table {
+  max-width: 100% !important;
+}
+.mail-html a {
+  @apply text-airblue underline;
 }
 
 /* Legal pages prose */
 @layer components {
-  .legal p { @apply mb-3 text-nexus-textMuted; }
-  .legal strong { @apply text-nexus-text font-semibold; }
-  .legal ul { @apply list-disc pl-5 mb-3 space-y-1.5 text-nexus-textMuted; }
-  .legal code { @apply text-[0.85em] px-1.5 py-0.5 rounded bg-nexus-card border border-nexus-border text-nexus-text; }
-  .legal table { @apply w-full text-sm border border-nexus-border rounded-lg mb-3; }
-  .legal th { @apply text-left font-semibold p-2.5 bg-nexus-card border-b border-nexus-border; }
-  .legal td { @apply p-2.5 border-b border-nexus-border text-nexus-textMuted align-top; }
+  .legal p { @apply mb-3 text-muted; }
+  .legal strong { @apply text-ink font-semibold; }
+  .legal ul { @apply list-disc pl-5 mb-3 space-y-1.5 text-muted; }
+  .legal code { @apply text-[0.85em] px-1.5 py-0.5 rounded bg-sunk border border-line text-ink; }
+  .legal table { @apply w-full text-sm border border-line rounded-lg mb-3; }
+  .legal th { @apply text-left font-semibold p-2.5 bg-sunk border-b border-line; }
+  .legal td { @apply p-2.5 border-b border-line text-muted align-top; }
+}
+
+/* Recharts writes colours as SVG attributes, which can't use var(); CSS can,
+   so the accent and axis colours follow the light/dark theme. */
+.chart-accent-bar path { fill: rgb(var(--air-blue)); }
+.chart-axis text { fill: rgb(var(--muted)); stroke: none; }
+.chart-axis line { stroke: rgb(var(--line)); }
+
+/*
+  The startup page (Landing.tsx) intentionally keeps its original dark look.
+  App.tsx wraps it in .legacy-landing, which restores the old palette, font
+  stack and glass buttons for that page only. :where() keeps the specificity of
+  each rule at one class, so the page's own utility classes still win, exactly
+  as they did before the redesign.
+*/
+@layer components {
+  .legacy-landing {
+    --fg: 255 255 255;           /* text-white / bg-white/x mean real white here */
+    --paper: 17 19 24;           /* old --nexus-bg #111318 */
+    --air-blue: 177 158 239;     /* old nexus-primary #B19EEF */
+    font-size: 16px;
+    color-scheme: dark;
+  }
+  .legacy-landing .font-sans {
+    /* Same Inter the page used before, now bundled (@fontsource/inter) instead of
+       fetched from Google Fonts. Two classes so it beats the font-sans utility
+       on the page root. */
+    font-family: Inter, 'SF Pro Display', sans-serif;
+  }
+  /* The product preview card on the startup page shows the real (light) app,
+     so it pins the light tokens and app font inside the dark page. */
+  .legacy-landing .landing-preview {
+    --paper: 244 246 251; --surface: 255 255 255; --sunk: 236 239 247;
+    --ink: 24 31 58; --muted: 94 102 132; --line: 220 225 237;
+    --air-blue: 43 72 168; --air-red: 196 44 56; --fg: 24 31 58; --shadow: 0 0 0;
+    color: rgb(var(--ink));
+    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+    color-scheme: light;
+  }
+  :where(.legacy-landing) ::selection {
+    background: #B19EEF;
+    color: #000;
+  }
+  :where(.legacy-landing) .glass-button {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1.5rem;
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.1);
+    color: #f1f5f9;
+    font-weight: 500;
+    box-shadow: none;
+    transition: all 300ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  :where(.legacy-landing) .glass-button:hover { background: rgba(255, 255, 255, 0.15); }
+  :where(.legacy-landing) .glass-button:active { transform: scale(0.95); }
+  :where(.legacy-landing) .glass-button-primary {
+    background: rgba(177, 158, 239, 0.9);
+    color: #000;
+    font-weight: 600;
+    border-color: transparent;
+    box-shadow: 0 0 20px rgba(177, 158, 239, 0.3);
+  }
+  :where(.legacy-landing) .glass-button-primary:hover {
+    background: #B19EEF;
+    box-shadow: 0 0 30px rgba(177, 158, 239, 0.5);
+  }
 }

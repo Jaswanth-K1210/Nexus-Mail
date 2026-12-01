@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/api/auth/google/callback"
+    # Phone app sign-in: an https URL on this backend, added to the same OAuth client in Google Cloud Console
+    google_mobile_redirect_uri: str = ""  # e.g. https://api.example.com/api/auth/mobile/callback
 
     # --- Google OAuth Scopes (single consent screen) ---
     @property
@@ -41,6 +43,8 @@ class Settings(BaseSettings):
             "https://www.googleapis.com/auth/userinfo.email",
             "https://www.googleapis.com/auth/userinfo.profile",
             "https://www.googleapis.com/auth/gmail.readonly",
+            # Required for marking mail as read when the user opens it in Nexus
+            "https://www.googleapis.com/auth/gmail.modify",
             "https://www.googleapis.com/auth/gmail.send",
             "https://www.googleapis.com/auth/calendar.readonly",
             "https://www.googleapis.com/auth/calendar.events",
@@ -79,6 +83,9 @@ class Settings(BaseSettings):
     meeting_detection_confidence_threshold: float = 0.85
     suggested_slots_count: int = 3
 
+    # --- Widget push (FCM HTTP v1) ---
+    firebase_credentials_json: str = ""  # service-account JSON on one line; empty disables pushes
+
     # --- Notification ---
     notification_poll_interval_seconds: int = 60
 
@@ -87,6 +94,11 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 10080  # 7 days
     encryption_key: str = ""  # AES-256 key, base64 encoded (REQUIRED for production)
+
+    # --- Webhooks ---
+    # Shared secret appended to the Pub/Sub push URL (?token=...). When set,
+    # webhook calls without the matching token are rejected.
+    gmail_webhook_token: str = ""
 
     # --- CORS ---
     cors_origins: str = "http://localhost:5173,http://localhost:3000"

@@ -5,7 +5,6 @@ CRUD endpoints for draft-first workflow.
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from typing import Optional
 import structlog
 from app.routes.middleware import get_current_user
 from app.services.draft_service import DraftService
@@ -80,9 +79,14 @@ async def refine_draft(
     from app.ai_worker.ai_provider import ai_provider, TaskType
     from bson import ObjectId
 
+    from bson.errors import InvalidId
     db = get_database()
+    try:
+        draft_oid = ObjectId(draft_id)
+    except (InvalidId, TypeError):
+        raise HTTPException(status_code=404, detail="Draft not found")
     draft_doc = await db.email_drafts.find_one({
-        "_id": ObjectId(draft_id),
+        "_id": draft_oid,
         "user_id": user["user_id"],
         "status": "pending",
     })
@@ -96,12 +100,12 @@ async def refine_draft(
     email_doc = None
     if email_id:
         try:
-            email_doc = await db.emails.find_one({"_id": ObjectId(email_id)})
+            email_doc = await db.emails.find_one({"_id": ObjectId(email_id), "user_id": user["user_id"]})
         except Exception as e:
             logger.warning("Could not fetch associated email for draft context", email_id=email_id, error=str(e))
 
     original_subject = email_doc.get("subject", "") if email_doc else ""
-    original_body = email_doc.get("body_text", "")[:1500] if email_doc else ""
+    original_body = (email_doc.get("body_text") or "")[:1500] if email_doc else ""
 
     style_instructions = {
         "polish": "Improve the grammar, clarity, and flow of this reply. Fix any awkward phrasing. Keep the same tone and length. Make it sound natural and polished.",
@@ -112,7 +116,7 @@ async def refine_draft(
 
     instruction = style_instructions.get(body.style)
     if not instruction:
-        raise HTTPException(status_code=400, detail=f"Unknown style: {body.style}. Use: polish, formal, shorter")
+        raise HTTPException(status_code=400, detail=f"Unknown style: {body.style}. Use: polish, formal, shorter, casual")
 
     system_prompt = f"""You are a professional email writing assistant.
 {instruction}
@@ -160,8 +164,13 @@ async def generate_draft_on_demand(email_id: str, user: dict = Depends(get_curre
     from app.ai_worker.tasks.reply_draft import generate_reply_draft
     from bson import ObjectId
 
+    from bson.errors import InvalidId
     db = get_database()
-    email_doc = await db.emails.find_one({"_id": ObjectId(email_id), "user_id": user["user_id"]})
+    try:
+        email_oid = ObjectId(email_id)
+    except (InvalidId, TypeError):
+        raise HTTPException(status_code=404, detail="Email not found")
+    email_doc = await db.emails.find_one({"_id": email_oid, "user_id": user["user_id"]})
     if not email_doc:
         raise HTTPException(status_code=404, detail="Email not found")
 
@@ -194,7 +203,7 @@ async def generate_draft_on_demand(email_id: str, user: dict = Depends(get_curre
                     "sender_name": msg.get("sender_name", ""),
                     "sender_email": msg.get("sender_email", ""),
                     "subject": msg.get("subject", ""),
-                    "body": msg.get("body_text", "")[:1500],
+                    "body": (msg.get("body_text") or msg.get("snippet") or "")[:1500],
                     "received_at": msg.get("received_at", ""),
                 })
         except Exception as e:
@@ -204,7 +213,7 @@ async def generate_draft_on_demand(email_id: str, user: dict = Depends(get_curre
     try:
         reply = await generate_reply_draft(
             subject=email_doc.get("subject", ""),
-            body=email_doc.get("body_text", ""),
+            body=email_doc.get("body_text") or email_doc.get("snippet") or "",
             sender=email_doc.get("sender_email", ""),
             sender_name=email_doc.get("sender_name", ""),
             is_meeting=email_doc.get("is_meeting_invitation", False),
@@ -249,6 +258,7 @@ async def generate_draft_on_demand(email_id: str, user: dict = Depends(get_curre
             subject=email_doc.get("subject", ""),
             thread_id=thread_id,
             source="on_demand",
+            allow_auto_send=False,
         )
     except Exception as e:
         logger.error("create_draft failed", user_id=user["user_id"], email_id=email_id, error=str(e))

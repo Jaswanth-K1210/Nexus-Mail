@@ -8,7 +8,6 @@ forcing the user to read the rest of the thread for context.
 """
 
 from datetime import datetime, timezone
-import json
 
 from app.core.database import get_database
 from app.ai_worker.ai_provider import ai_provider, TaskType

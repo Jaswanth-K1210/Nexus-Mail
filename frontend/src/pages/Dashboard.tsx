@@ -1,723 +1,435 @@
-import { useEffect, useState } from 'react';
-import { Clock, Calendar, CheckSquare, Brain, Home, Inbox, Sparkles, Mail, Shield, Plus, Trash2, Command, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { isAxiosError } from 'axios';
+import clsx from 'clsx';
+import {
+    Sun, Moon, Inbox, Flag, CornerUpLeft, CheckSquare, CalendarDays, BarChart3,
+    Settings, LogOut, RefreshCw, Loader2, Menu, X, Home,
+} from 'lucide-react';
 import api, { syncAndProcess } from '../api';
-import { SplitInbox } from '../components/SplitInbox';
 import ErrorBoundary from '../components/ErrorBoundary';
-import { AnalyticsDashboard } from '../components/AnalyticsDashboard';
+import { CommandPalette } from '../components/CommandPalette';
+import { InboxView } from '../components/inbox/InboxView';
+import { TodayView } from '../components/views/TodayView';
+import { TasksView, type EmailTask, type TodoItem } from '../components/views/TasksView';
 import { MeetingAlerts } from '../components/MeetingAlerts';
 import { UpcomingMeetings } from '../components/UpcomingMeetings';
-import { MailSpecialistTimeline } from '../components/MailSpecialistTimeline';
 import { AutoReplyLog } from '../components/AutoReplyLog';
+import { MailSpecialistTimeline } from '../components/MailSpecialistTimeline';
 import type { EmailThread } from '../components/MailThreadCard';
-import { CommandPalette } from '../components/CommandPalette';
-import { UserDropdown } from '../components/UserDropdown';
+import { isPriority, lanesFor, toThread, type RawEmail } from '../lib/mail';
+import { useTheme } from '../lib/theme';
+import { useLiveEvents } from '../lib/liveEvents';
+
+// Charts (recharts) are heavy; load them only when Insights is opened
+const AnalyticsDashboard = lazy(() => import('../components/AnalyticsDashboard').then((m) => ({ default: m.AnalyticsDashboard })));
+
+type View = 'today' | 'priority' | 'all' | 'replies' | 'tasks' | 'calendar' | 'insights';
 
 interface RawActionItem { id: string; text: string; status: string; source_sender?: string; source_subject?: string; received_at?: string }
-interface RawEmail {
-    _id: string; sender_name?: string; sender_email?: string; subject?: string; snippet?: string; is_read?: boolean;
-    priority_score?: number; category?: string; suggested_action?: string; risk_flags?: string[]; replied?: boolean;
-    received_at?: string; created_at?: string; action_items?: unknown[];
-}
 
-type Tab = 'home' | 'important' | 'all' | 'calendar';
-
-// ─── To-Do persistence ───
 const TODO_KEY = 'nexus_todos';
-
-interface TodoItem {
-    id: string;
-    text: string;
-    done: boolean;
-    createdAt: string;
-}
-
 function loadTodos(): TodoItem[] {
-    try {
-        const stored = localStorage.getItem(TODO_KEY);
-        return stored ? JSON.parse(stored) : [];
-    } catch { return []; }
+    try { return JSON.parse(localStorage.getItem(TODO_KEY) || '[]'); } catch { return []; }
 }
 
-function saveTodos(todos: TodoItem[]) {
-    localStorage.setItem(TODO_KEY, JSON.stringify(todos));
+function relativeSync(iso: string | null, now: number): string {
+    if (!iso) return 'Not synced yet';
+    const mins = Math.round((now - new Date(iso).getTime()) / 60000);
+    if (mins < 1) return 'Synced just now';
+    if (mins < 60) return `Synced ${mins} min ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return `Synced ${hrs} h ago`;
+    return `Synced ${Math.round(hrs / 24)} d ago`;
 }
 
 export default function Dashboard() {
     const navigate = useNavigate();
-    const [profile, setProfile] = useState<{ actionItems: number, timeSaved: number, meetingsToday: number } | null>(null);
+    const { dark, toggle: toggleTheme } = useTheme();
+    const searchRef = useRef<HTMLInputElement | null>(null);
+
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [syncing, setSyncing] = useState(false);
+    const [syncProgress, setSyncProgress] = useState(0);
+    const [lastSync, setLastSync] = useState<string | null>(null);
+    const [clock, setClock] = useState(() => Date.now());
+
+    const [view, setView] = useState<View>('today');
+    const [navOpen, setNavOpen] = useState(false);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+
     const [inbox, setInbox] = useState<EmailThread[]>([]);
-    const [activeTab, setActiveTab] = useState<Tab>('home');
-    const [userRoleKey, setUserRoleKey] = useState<string | undefined>(undefined);
-
-    // To-Do state
-    const [todos, setTodos] = useState<TodoItem[]>(loadTodos);
-    const [newTodo, setNewTodo] = useState('');
-    const [todoOpen, setTodoOpen] = useState(false);
-
-    // Email-derived tasks (deadlines, assignments, hackathons, etc.)
-    interface EmailTask { id: string; text: string; sender: string; subject: string; receivedAt: string; status: string; }
+    const [needsReplyIds, setNeedsReplyIds] = useState<Set<string>>(new Set());
     const [emailTasks, setEmailTasks] = useState<EmailTask[]>([]);
+    const [todos, setTodos] = useState<TodoItem[]>(loadTodos);
+    const [roleKey, setRoleKey] = useState<string | undefined>();
+    const [profile, setProfile] = useState<{ name: string; email: string }>({ name: '', email: '' });
+    const [alertsKey, setAlertsKey] = useState(0);
 
-    const addTodo = () => {
-        const text = newTodo.trim();
-        if (!text) return;
-        const updated = [...todos, { id: Date.now().toString(), text, done: false, createdAt: new Date().toISOString() }];
-        setTodos(updated);
-        saveTodos(updated);
-        setNewTodo('');
-    };
+    const lanes = useMemo(() => lanesFor(roleKey), [roleKey]);
 
-    const toggleTodo = (id: string) => {
-        const updated = todos.map(t => t.id === id ? { ...t, done: !t.done } : t);
-        setTodos(updated);
-        saveTodos(updated);
-    };
-
-    const deleteTodo = (id: string) => {
-        const updated = todos.filter(t => t.id !== id);
-        setTodos(updated);
-        saveTodos(updated);
-    };
-
-    async function fetchDashboardData() {
+    const fetchData = useCallback(async () => {
+        if (!localStorage.getItem('nexus_token')) {
+            navigate('/');
+            return;
+        }
         try {
-            const token = localStorage.getItem('nexus_token');
-            if (!token) {
-                navigate('/');
-                return;
-            }
-
-            await api.get('/auth/consent-status');
-
-            const [emailsRes, draftsRes, roleRes, timelineRes] = await Promise.all([
-                api.get('/gmail/emails'),
-                api.get('/drafts'),
+            const [emailsRes, draftsRes, roleRes, timelineRes, repliesRes, statusRes] = await Promise.all([
+                api.get('/gmail/emails', { params: { limit: 200 } }),
+                api.get('/drafts').catch(() => ({ data: { drafts: [] } })),
                 api.get('/tone/role').catch(() => ({ data: {} })),
                 api.get('/assistant/timeline').catch(() => ({ data: { action_items: [] } })),
+                api.get('/replies/needs-reply').catch(() => ({ data: { emails: [] } })),
+                api.get('/gmail/status').catch(() => ({ data: {} })),
             ]);
 
-            // Populate email-derived tasks
-            const items: EmailTask[] = (timelineRes.data.action_items || [])
-                .filter((a: RawActionItem) => a.status === 'pending')
-                .slice(0, 15)
-                .map((a: RawActionItem) => ({
-                    id: a.id,
-                    text: a.text,
-                    sender: a.source_sender || '',
-                    subject: a.source_subject || '',
-                    receivedAt: a.received_at || '',
-                    status: a.status,
-                }));
-            setEmailTasks(items);
+            const draftMap = new Map<string, { ai_confidence: number }>();
+            for (const d of draftsRes.data.drafts || []) draftMap.set(d.email_id, d);
+            setInbox((emailsRes.data.emails || []).map((e: RawEmail) => toThread(e, draftMap.get(e._id))));
 
-            if (roleRes.data?.role_key) {
-                setUserRoleKey(roleRes.data.role_key);
-            }
-
-            const drafts = draftsRes.data.drafts || [];
-            const draftMap = new Map();
-            drafts.forEach((d: { email_id: string, ai_confidence: number }) => draftMap.set(d.email_id, d));
-
-            const mappedEmails: EmailThread[] = (emailsRes.data.emails || []).map((e: RawEmail) => {
-                const draft = draftMap.get(e._id);
-                return {
-                    id: e._id,
-                    sender: e.sender_name || e.sender_email || "Unknown Sender",
-                    subject: e.subject || "No Subject",
-                    snippet: e.snippet || "",
-                    isUnread: e.is_read === false,
-                    priorityScore: e.priority_score ?? 50,
-                    category: e.category || "General",
-                    suggestedAction: e.suggested_action || "REVIEW ONLY",
-                    hasAiDraft: !!draft,
-                    aiConfidence: draft ? Math.round(draft.ai_confidence * 100) : undefined,
-                    riskFlags: e.risk_flags || [],
-                    replied: e.replied === true,
-                    receivedAt: e.received_at || e.created_at || '',
-                };
-            });
-
-            setInbox(mappedEmails);
-
-            const actionCount = (emailsRes.data.emails || []).reduce((acc: number, e: RawEmail) => acc + (e.action_items ? e.action_items.length : 0), 0);
-
-            setProfile({
-                actionItems: actionCount,
-                meetingsToday: 0,
-                timeSaved: Math.round(drafts.length * 2.5)
-            });
-
+            setEmailTasks((timelineRes.data.action_items || []).map((a: RawActionItem) => ({
+                id: a.id,
+                text: a.text,
+                status: a.status || 'pending',
+                sender: a.source_sender || '',
+                subject: a.source_subject || '',
+                receivedAt: a.received_at || '',
+                emailId: a.id.split('_')[0],
+            })));
+            setNeedsReplyIds(new Set((repliesRes.data.emails || []).map((e: { id: string }) => e.id)));
+            if (roleRes.data?.role_key) setRoleKey(roleRes.data.role_key);
+            if (statusRes.data?.last_sync !== undefined) setLastSync(statusRes.data.last_sync);
+            setLoadError(null);
         } catch (err) {
-            console.error(err);
-            localStorage.removeItem('nexus_token');
-            navigate('/');
+            // Auth failures are handled by the api interceptor (refresh, then /login).
+            // Anything else is a server/network problem: say so, don't log the user out.
+            if (!(isAxiosError(err) && err.response?.status === 401)) {
+                setLoadError('Nexus could not reach the server. Your mail is safe; try again in a moment.');
+            }
         } finally {
             setLoading(false);
         }
-    }
-
-    useEffect(() => {
-        fetchDashboardData();
     }, [navigate]);
 
+    useEffect(() => {
+        fetchData();
+        api.get('/auth/me').then((r) => setProfile({ name: r.data.name || '', email: r.data.email || '' })).catch(() => {});
+        const t = setInterval(() => setClock(Date.now()), 60000);
+        return () => clearInterval(t);
+    }, [fetchData]);
+
+    // Real-time: refresh when the backend finishes processing mail
+    const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useLiveEvents((ev) => {
+        if (ev.type === 'email_processed' || ev.type === 'new_draft' || ev.type === 'reply_received') {
+            if (refreshTimer.current) clearTimeout(refreshTimer.current);
+            refreshTimer.current = setTimeout(fetchData, 2500);
+        } else if (ev.type === 'meeting_alert') {
+            setAlertsKey((k) => k + 1);
+            toast(`Meeting request from ${String(ev.data.sender_name || ev.data.sender_email || 'someone')}`);
+        }
+    }, !loading);
+
     const handleSync = async () => {
+        if (syncing) return;
         try {
             setSyncing(true);
-            const { failed } = await syncAndProcess();
-            if (failed) toast.error("Some emails couldn't be processed by the AI and will retry on the next sync.");
-            await fetchDashboardData();
+            setSyncProgress(0);
+            const res = await syncAndProcess(15, setSyncProgress);
+            if (res.rateLimited) toast('Synced. The rest of your mail is processing in the background.');
+            else if (res.failed) toast.error("Some emails couldn't be sorted. They'll be retried on the next sync.");
+            else toast.success(res.processed ? `Sorted ${res.processed} new email${res.processed === 1 ? '' : 's'}` : 'You are up to date');
+            await fetchData();
         } catch (err) {
-            console.error("Sync failed", err);
-            toast.error("Sync failed. You might need to reconnect your Google account.");
+            const status = isAxiosError(err) ? err.response?.status : undefined;
+            toast.error(status === 400
+                ? 'Gmail access has expired. Sign in again to reconnect your Google account.'
+                : 'Sync failed. Check your connection and try again.');
         } finally {
             setSyncing(false);
         }
     };
 
-    const handleEmailRead = (emailId: string) => {
-        setInbox(prev => prev.map(e => e.id === emailId ? { ...e, isUnread: false } : e));
+    const logout = () => {
+        localStorage.removeItem('nexus_token');
+        navigate('/');
     };
+
+    // ── Mutations shared by the views ──
+    const markRead = useCallback((id: string) => {
+        setInbox((prev) => prev.map((e) => (e.id === id && e.isUnread ? { ...e, isUnread: false } : e)));
+    }, []);
+    const removeEmail = useCallback((id: string) => {
+        setInbox((prev) => prev.filter((e) => e.id !== id));
+    }, []);
+    const markReplied = useCallback((id: string) => {
+        setInbox((prev) => prev.map((e) => (e.id === id ? { ...e, replied: true, hasAiDraft: false } : e)));
+        setNeedsReplyIds((prev) => { const n = new Set(prev); n.delete(id); return n; });
+    }, []);
+
+    const taskStatuses = useMemo(
+        () => Object.fromEntries(emailTasks.map((t) => [t.id, t.status])),
+        [emailTasks],
+    );
+
+    const setTaskStatus = useCallback(async (taskId: string, done: boolean) => {
+        const status = done ? 'done' : 'pending';
+        setEmailTasks((prev) => {
+            if (prev.some((t) => t.id === taskId)) return prev.map((t) => (t.id === taskId ? { ...t, status } : t));
+            return prev; // tasks older than the timeline window are tracked server-side only
+        });
+        try {
+            await api.post('/assistant/timeline/resolve', { action_id: taskId, status });
+        } catch {
+            toast.error("Couldn't save that task. Try again.");
+            setEmailTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: done ? 'pending' : 'done' } : t)));
+        }
+    }, []);
+
+    const updateTodos = (next: TodoItem[]) => {
+        setTodos(next);
+        try { localStorage.setItem(TODO_KEY, JSON.stringify(next)); } catch { /* storage full or blocked */ }
+    };
+
+    const openEmail = (id: string, from: View = 'priority') => {
+        setSelectedId(id);
+        setView(from);
+    };
+
+    // ── Derived lists ──
+    const priority = useMemo(() => inbox.filter(isPriority), [inbox]);
+    const needsReply = useMemo(() => inbox.filter((e) => needsReplyIds.has(e.id) && !e.replied), [inbox, needsReplyIds]);
+    const unread = inbox.filter((e) => e.isUnread).length;
+    const openTasks = emailTasks.filter((t) => t.status === 'pending').length + todos.filter((t) => !t.done).length;
+
+    const nav: { id: View; label: string; icon: ComponentType<{ className?: string }>; count?: number }[] = [
+        { id: 'today', label: 'Today', icon: Home },
+        { id: 'priority', label: 'Priority', icon: Flag, count: priority.filter((e) => e.isUnread).length || undefined },
+        { id: 'all', label: 'All mail', icon: Inbox, count: unread || undefined },
+        { id: 'replies', label: 'Needs reply', icon: CornerUpLeft, count: needsReply.length || undefined },
+        { id: 'tasks', label: 'Tasks', icon: CheckSquare, count: openTasks || undefined },
+        { id: 'calendar', label: 'Calendar', icon: CalendarDays },
+        { id: 'insights', label: 'Insights', icon: BarChart3 },
+    ];
 
     const handleCommand = (actionId: string) => {
         switch (actionId) {
             case 'sync': handleSync(); break;
-            case 'logout': localStorage.removeItem('nexus_token'); navigate('/'); break;
-            case 'compose': toast("Compose feature coming soon!"); break;
-            case 'search': toast("Search functionality coming soon!"); break;
+            case 'logout': logout(); break;
+            case 'search':
+                if (!['priority', 'all', 'replies'].includes(view)) setView('all');
+                setTimeout(() => searchRef.current?.focus(), 50);
+                break;
             case 'settings': navigate('/profile'); break;
-            default: break;
+            case 'theme': toggleTheme(); break;
+            default:
+                if (actionId.startsWith('go:')) setView(actionId.slice(3) as View);
         }
     };
 
-    if (loading) {
-        return <div className="min-h-screen bg-nexus-bg flex items-center justify-center text-white">Loading Dashboard...</div>
-    }
-
-    // ─── Derived stats ───
-    const NON_IMPORTANT_CATS = ['promotional', 'newsletter', 'marketing', 'social', 'transactional', 'spam', 'noreply', 'automated'];
-    const importantEmails = inbox.filter(e => {
-        const cat = (e.category || '').toLowerCase();
-        return cat && !NON_IMPORTANT_CATS.includes(cat) && e.priorityScore >= 55;
-    });
-    const riskCount = inbox.filter(e => e.riskFlags && e.riskFlags.length > 0).length;
-
-    // ─── Tab config ───
-    const tabs: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }>; accent: string; activeAccent: string }[] = [
-        { id: 'home', label: 'Home', icon: Home, accent: 'text-nexus-textMuted hover:text-nexus-text hover:bg-white/5', activeAccent: 'bg-nexus-primary/20 text-nexus-primary' },
-        { id: 'important', label: 'Important', icon: Sparkles, accent: 'text-nexus-textMuted hover:text-nexus-text hover:bg-white/5', activeAccent: 'bg-rose-500/20 text-rose-400' },
-        { id: 'all', label: 'All Mail', icon: Inbox, accent: 'text-nexus-textMuted hover:text-nexus-text hover:bg-white/5', activeAccent: 'bg-blue-500/20 text-blue-400' },
-        { id: 'calendar', label: 'Calendar & Meetings', icon: Calendar, accent: 'text-nexus-textMuted hover:text-nexus-text hover:bg-white/5', activeAccent: 'bg-emerald-500/20 text-emerald-400' },
-    ];
-
-    const pendingTodos = todos.filter(t => !t.done);
-    const doneTodos = todos.filter(t => t.done);
-
-    // Time-ago helper for "Recent Important"
-    const formatTimeAgo = (dateStr?: string): string => {
-        if (!dateStr) return '';
-        const diff = Date.now() - new Date(dateStr).getTime();
-        const mins = Math.floor(diff / 60000);
-        if (mins < 1) return 'Just now';
-        if (mins < 60) return `${mins}m`;
-        const hrs = Math.floor(mins / 60);
-        if (hrs < 24) return `${hrs}h`;
-        return `${Math.floor(hrs / 24)}d`;
+    const inboxShared = {
+        lanes,
+        selectedId,
+        onSelect: setSelectedId,
+        onRead: markRead,
+        onArchived: removeEmail,
+        onReplied: markReplied,
+        taskStatuses,
+        onToggleTask: setTaskStatus,
+        searchRef,
     };
 
-    return (
-        <div className="min-h-screen bg-nexus-bg text-nexus-text p-4 sm:p-6 lg:p-8 flex flex-col">
-                <CommandPalette onAction={handleCommand} />
-
-                <header className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 lg:mb-8 gap-4">
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6 lg:gap-8 w-full md:w-auto">
-                    <div className="flex items-center gap-4">
-                        <div>
-                            <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-nexus-primary to-blue-400 bg-clip-text text-transparent">Nexus Workspace</h1>
-                            <p className="text-nexus-textMuted text-xs sm:text-sm mt-1">Autonomous Email Intelligence</p>
-                        </div>
-                        {userRoleKey && (() => {
-                            const ROLE_MAP: Record<string, { emoji: string; label: string }> = {
-                                student: { emoji: '🎓', label: 'Student' },
-                                working_professional: { emoji: '💼', label: 'Professional' },
-                                founder: { emoji: '🚀', label: 'Founder' },
-                                influencer: { emoji: '🎤', label: 'Influencer' },
-                                freelancer: { emoji: '🖥️', label: 'Freelancer' },
-                                business_owner: { emoji: '🏢', label: 'Business' },
-                                healthcare: { emoji: '🩺', label: 'Healthcare' },
-                                legal: { emoji: '⚖️', label: 'Legal' },
-                                educator: { emoji: '📚', label: 'Educator' },
-                                trades: { emoji: '🔧', label: 'Trades' },
-                                real_estate: { emoji: '🏠', label: 'Real Estate' },
-                                nonprofit: { emoji: '🤝', label: 'Nonprofit' },
-                                finance: { emoji: '📊', label: 'Finance' },
-                                sales_marketing: { emoji: '📣', label: 'Sales & Mktg' },
-                            };
-                            const r = ROLE_MAP[userRoleKey];
-                            if (!r) return null;
-                            return (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border border-nexus-primary/30 bg-nexus-primary/10 text-nexus-primary">
-                                    <span>{r.emoji}</span>
-                                    <span>{r.label}</span>
-                                </span>
-                            );
-                        })()}
-                    </div>
-
-                        <div className="flex items-center gap-1 bg-white/5 rounded-full p-1">
-                            {tabs.map(tab => {
-                                const Icon = tab.icon;
-                                const isActive = activeTab === tab.id;
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        onClick={() => setActiveTab(tab.id)}
-                                        className={`px-4 py-2 rounded-full text-sm font-medium transition-all flex items-center gap-1.5 ${
-                                            isActive ? tab.activeAccent : tab.accent
-                                        }`}
-                                    >
-                                        <Icon className="w-3.5 h-3.5" />
-                                        {tab.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-4">
-                        <div className="glass-panel px-3 py-1.5 flex items-center gap-1.5 text-xs text-nexus-textMuted/60 cursor-pointer hover:text-nexus-textMuted transition-colors"
-                             title="Open command palette">
-                            <Command className="w-3 h-3" />
-                            <span className="font-mono">K</span>
-                        </div>
-                        <div className="glass-panel px-4 py-2 flex items-center gap-2 border-green-500/20">
-                            <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse shadow-[0_0_10px_rgba(34,197,94,0.6)]"></span>
-                            <span className="text-sm font-medium text-nexus-text">System Active</span>
-                        </div>
-                        <UserDropdown onSync={handleSync} syncing={syncing} />
-                    </div>
-                </header>
-
-                {/* ═══════════════════════════════════════════════════════════
-                    HOME TAB
-                ═══════════════════════════════════════════════════════════ */}
-                {activeTab === 'home' && (
-                    <div className="w-full flex flex-col gap-6 mb-12">
-
-                        {/* Meeting Approvals — TOP (only shows when pending) */}
-                        <MeetingAlerts />
-
-                        {/* Greeting + Quick Stats Row */}
-                        <div className="flex items-end justify-between">
-                            <div>
-                                <h2 className="text-2xl font-bold text-nexus-text">
-                                    {new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening'}
-                                </h2>
-                                <p className="text-sm text-nexus-textMuted mt-0.5">Here's what needs your attention today.</p>
-                            </div>
-                            <div className="flex items-center gap-3">
-                                <div className="glass-panel px-3 py-1.5 flex items-center gap-2 text-xs">
-                                    <Mail className="w-3.5 h-3.5 text-nexus-textMuted" />
-                                    <span className="text-nexus-textMuted">{inbox.length} emails</span>
-                                </div>
-                                <div className="glass-panel px-3 py-1.5 flex items-center gap-2 text-xs">
-                                    <Sparkles className="w-3.5 h-3.5 text-rose-400" />
-                                    <span className="text-rose-400 font-medium">{importantEmails.length} important</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Stat Cards */}
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                            <div className="glass-panel p-5 border-l-4 border-l-rose-500 rounded-lg cursor-pointer hover:bg-white/5 transition-colors" onClick={() => setActiveTab('important')}>
-                                <div className="flex items-center justify-between mb-1.5">
-                                    <h3 className="text-nexus-textMuted font-medium text-xs tracking-wide uppercase">Important</h3>
-                                    <Brain className="text-rose-400 w-5 h-5 bg-rose-500/10 p-1 rounded" />
-                                </div>
-                                <p className="text-3xl font-bold font-mono text-nexus-text">{importantEmails.length}</p>
-                                <p className="text-[10px] text-nexus-textMuted mt-0.5">Filtered by AI</p>
-                            </div>
-                            <div className="glass-panel p-5 border-l-4 border-l-blue-400 rounded-lg cursor-pointer hover:bg-white/5 transition-colors" onClick={() => setActiveTab('calendar')}>
-                                <div className="flex items-center justify-between mb-1.5">
-                                    <h3 className="text-nexus-textMuted font-medium text-xs tracking-wide uppercase">Meetings</h3>
-                                    <Calendar className="text-blue-400 w-5 h-5 bg-blue-500/10 p-1 rounded" />
-                                </div>
-                                <p className="text-3xl font-bold font-mono text-nexus-text">{profile?.meetingsToday || 0}</p>
-                                <p className="text-[10px] text-nexus-textMuted mt-0.5">Today's schedule</p>
-                            </div>
-                            <div className="glass-panel p-5 border-l-4 border-l-amber-400 rounded-lg relative overflow-hidden">
-                                <div className="flex items-center justify-between mb-1.5 relative">
-                                    <h3 className="text-nexus-textMuted font-medium text-xs tracking-wide uppercase">Action Items</h3>
-                                    <CheckSquare className="text-amber-400 w-5 h-5 bg-amber-500/10 p-1 rounded" />
-                                </div>
-                                <p className="text-3xl font-bold font-mono relative text-nexus-text">{profile?.actionItems || 0}</p>
-                                <p className="text-[10px] text-nexus-textMuted mt-0.5">Pending response</p>
-                            </div>
-                            <div className="glass-panel p-5 border-l-4 border-l-green-400 rounded-lg relative overflow-hidden">
-                                <div className="flex items-center justify-between mb-1.5">
-                                    <h3 className="text-nexus-textMuted font-medium text-xs tracking-wide uppercase">Time Saved</h3>
-                                    <Clock className="text-green-400 w-5 h-5" />
-                                </div>
-                                <p className="text-3xl font-bold font-mono text-nexus-text">{profile?.timeSaved || 0}<span className="text-sm text-nexus-textMuted font-medium font-sans ml-1">min</span></p>
-                                <p className="text-[10px] text-nexus-textMuted mt-0.5">By AI drafts</p>
-                            </div>
-                        </div>
-
-                        {/* Main 2-column layout: Content + Today's Schedule sidebar */}
-                        <div className="grid grid-cols-1 xl:grid-cols-[1fr_350px] gap-6">
-                            {/* Left column — 2-col inner grid */}
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                                {/* Recent Important — sorted by time */}
-                                <div className="glass-panel p-5 flex flex-col min-h-[300px]">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <h3 className="text-sm font-semibold text-nexus-text flex items-center gap-2">
-                                            <Sparkles className="w-4 h-4 text-rose-400" /> Recent Important
-                                        </h3>
-                                        <button onClick={() => setActiveTab('important')} className="text-[10px] text-nexus-primary hover:underline uppercase tracking-wide">View All</button>
-                                    </div>
-                                    <div className="flex flex-col gap-2 flex-1">
-                                        {[...importantEmails]
-                                            .sort((a, b) => {
-                                                const tA = a.receivedAt ? new Date(a.receivedAt).getTime() : 0;
-                                                const tB = b.receivedAt ? new Date(b.receivedAt).getTime() : 0;
-                                                return tB - tA;
-                                            })
-                                            .slice(0, 5).map(e => (
-                                            <div key={e.id} className="flex items-start gap-3 p-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] transition-colors cursor-pointer border border-transparent hover:border-nexus-border">
-                                                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-rose-500/20 to-nexus-primary/20 flex items-center justify-center text-xs font-bold text-rose-300 flex-shrink-0">
-                                                    {e.sender.charAt(0).toUpperCase()}
-                                                </div>
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="text-xs font-medium text-nexus-text truncate">{e.subject}</p>
-                                                    <p className="text-[10px] text-nexus-textMuted truncate">{e.sender}</p>
-                                                </div>
-                                                <span className="text-[10px] font-mono text-nexus-textMuted/70 bg-white/5 px-1.5 py-0.5 rounded flex-shrink-0">{formatTimeAgo(e.receivedAt)}</span>
-                                            </div>
-                                        ))}
-                                        {importantEmails.length === 0 && (
-                                            <div className="flex flex-col items-center justify-center flex-1 gap-2 opacity-30 py-6">
-                                                <Sparkles className="w-6 h-6 text-rose-400" />
-                                                <p className="text-xs text-nexus-textMuted">All clear — nothing urgent</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Tasks to Do */}
-                                <div className="glass-panel p-5 flex flex-col min-h-[300px]">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <h3 className="text-sm font-semibold text-nexus-text flex items-center gap-2">
-                                            <CheckSquare className="w-4 h-4 text-amber-400" /> Tasks to Do
-                                        </h3>
-                                        <span className="text-[10px] font-mono text-nexus-textMuted bg-white/5 px-2 py-0.5 rounded">{pendingTodos.length + emailTasks.length} pending</span>
-                                    </div>
-                                    <div className="flex flex-col gap-2 flex-1 overflow-y-auto custom-scrollbar">
-                                        {/* Email-derived tasks (from AI extraction) */}
-                                        {emailTasks.map(task => (
-                                            <div key={task.id} className="flex items-start gap-2.5 p-2.5 rounded-lg bg-amber-500/[0.04] border border-amber-500/10 hover:border-amber-500/20 transition-colors">
-                                                <Mail className="w-3.5 h-3.5 text-amber-400 mt-0.5 flex-shrink-0" />
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="text-xs text-nexus-text truncate">{task.text}</p>
-                                                    <p className="text-[10px] text-nexus-textMuted truncate">{task.sender}{task.subject ? ` · ${task.subject}` : ''}</p>
-                                                </div>
-                                            </div>
-                                        ))}
-                                        {/* Manual todos */}
-                                        {pendingTodos.map(todo => (
-                                            <div key={todo.id} className="flex items-center gap-2.5 p-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] transition-colors border border-transparent hover:border-nexus-border group">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={false}
-                                                    onChange={() => toggleTodo(todo.id)}
-                                                    className="accent-amber-500 rounded cursor-pointer flex-shrink-0"
-                                                />
-                                                <span className="text-xs text-nexus-text flex-1 truncate">{todo.text}</span>
-                                                <button onClick={() => deleteTodo(todo.id)} className="opacity-0 group-hover:opacity-100 transition-opacity text-nexus-textMuted hover:text-red-400">
-                                                    <Trash2 className="w-3 h-3" />
-                                                </button>
-                                            </div>
-                                        ))}
-                                        {pendingTodos.length === 0 && emailTasks.length === 0 && (
-                                            <div className="flex flex-col items-center justify-center flex-1 gap-2 opacity-30 py-6">
-                                                <CheckSquare className="w-6 h-6 text-amber-400" />
-                                                <p className="text-xs text-nexus-textMuted">No tasks — you're all caught up</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                    <div className="mt-3 pt-3 border-t border-nexus-border">
-                                        <form onSubmit={(e) => { e.preventDefault(); addTodo(); }} className="flex gap-2">
-                                            <input
-                                                type="text"
-                                                value={newTodo}
-                                                onChange={(e) => setNewTodo(e.target.value)}
-                                                placeholder="Add a task..."
-                                                className="flex-1 bg-white/5 border border-nexus-border rounded-lg px-3 py-1.5 text-xs text-nexus-text placeholder:text-nexus-textMuted/40 focus:outline-none focus:border-nexus-primary/50"
-                                            />
-                                            <button type="submit" className="bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors">
-                                                <Plus className="w-3.5 h-3.5" />
-                                            </button>
-                                        </form>
-                                    </div>
-                                </div>
-
-                                {/* Inbox Breakdown + Risk & Alerts */}
-                                <div className="glass-panel p-5 flex flex-col min-h-[200px]">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <h3 className="text-sm font-semibold text-nexus-text flex items-center gap-2">
-                                            <Inbox className="w-4 h-4 text-blue-400" /> Inbox Breakdown
-                                        </h3>
-                                        <span className="text-[10px] font-mono text-nexus-textMuted">{inbox.length} total</span>
-                                    </div>
-                                    <div className="flex flex-col gap-2 flex-1">
-                                        {(() => {
-                                            const catCounts: Record<string, number> = {};
-                                            inbox.forEach(e => {
-                                                const cat = (e.category || 'uncategorized').toLowerCase();
-                                                catCounts[cat] = (catCounts[cat] || 0) + 1;
-                                            });
-                                            const catColors: Record<string, string> = {
-                                                important: 'bg-rose-500', requires_response: 'bg-amber-500', meeting_invitation: 'bg-blue-500',
-                                                newsletter: 'bg-purple-500', promotional: 'bg-pink-500', social: 'bg-cyan-500',
-                                                transactional: 'bg-green-500', spam: 'bg-red-500',
-                                            };
-                                            const sorted = Object.entries(catCounts).sort((a, b) => b[1] - a[1]);
-                                            const maxCat = sorted.length > 0 ? sorted[0][1] : 1;
-                                            return sorted.map(([cat, count]) => (
-                                                <div key={cat} className="flex items-center gap-2">
-                                                    <span className="text-[10px] text-nexus-textMuted w-24 truncate capitalize">{cat.replace('_', ' ')}</span>
-                                                    <div className="flex-1 h-2 bg-white/5 rounded-full overflow-hidden">
-                                                        <div className={`h-full rounded-full ${catColors[cat] || 'bg-nexus-primary'}`} style={{ width: `${(count / maxCat) * 100}%` }} />
-                                                    </div>
-                                                    <span className="text-[10px] font-mono text-nexus-textMuted w-6 text-right">{count}</span>
-                                                </div>
-                                            ));
-                                        })()}
-                                        {inbox.length === 0 && (
-                                            <div className="flex flex-col items-center justify-center flex-1 gap-2 opacity-30 py-6">
-                                                <Inbox className="w-6 h-6 text-blue-400" />
-                                                <p className="text-xs text-nexus-textMuted">No emails yet</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Risk & Alerts */}
-                                <div className="glass-panel p-5 flex flex-col min-h-[200px] lg:col-span-2">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <h3 className="text-sm font-semibold text-nexus-text flex items-center gap-2">
-                                            <Shield className="w-4 h-4 text-amber-400" /> Risk & Alerts
-                                        </h3>
-                                    </div>
-                                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-2 flex-1">
-                                        {riskCount > 0 ? (
-                                            inbox.filter(e => e.riskFlags && e.riskFlags.length > 0).slice(0, 3).map(e => (
-                                                <div key={e.id} className="flex items-start gap-3 p-2.5 rounded-lg bg-red-500/5 border border-red-500/10">
-                                                    <div className="w-7 h-7 rounded-full bg-red-500/15 flex items-center justify-center flex-shrink-0">
-                                                        <Shield className="w-3 h-3 text-red-400" />
-                                                    </div>
-                                                    <div className="min-w-0 flex-1">
-                                                        <p className="text-xs font-medium text-nexus-text truncate">{e.subject}</p>
-                                                        <p className="text-[10px] text-red-400 truncate">{e.riskFlags?.join(', ')}</p>
-                                                    </div>
-                                                </div>
-                                            ))
-                                        ) : (
-                                            <div className="flex flex-col items-center justify-center flex-1 gap-2 opacity-30 py-4 lg:col-span-3">
-                                                <Shield className="w-7 h-7 text-green-400" />
-                                                <p className="text-xs text-nexus-textMuted">No risks detected</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Right column — Today's Schedule (meetings + tasks) */}
-                            <div className="glass-panel h-full min-h-[620px] flex flex-col overflow-hidden border-nexus-primary/10">
-                                <div className="p-4 border-b border-white/10 bg-black/40">
-                                    <h3 className="font-semibold text-white/90 flex items-center gap-2 text-sm">
-                                        <Calendar className="w-4 h-4 text-nexus-primary" /> Today's Schedule
-                                    </h3>
-                                </div>
-                                <div className="flex-1 overflow-y-auto custom-scrollbar p-4 flex flex-col gap-4">
-                                    {/* Pending tasks for today */}
-                                    {pendingTodos.length > 0 && (
-                                        <div>
-                                            <h4 className="text-[10px] font-mono font-bold text-amber-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                                                <CheckSquare className="w-3 h-3" /> Tasks ({pendingTodos.length})
-                                            </h4>
-                                            <div className="flex flex-col gap-1.5">
-                                                {pendingTodos.slice(0, 5).map(todo => (
-                                                    <div key={todo.id} className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/5 border border-amber-500/15">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={false}
-                                                            onChange={() => toggleTodo(todo.id)}
-                                                            className="accent-amber-400 rounded cursor-pointer flex-shrink-0"
-                                                        />
-                                                        <span className="text-xs text-white/80 flex-1 truncate">{todo.text}</span>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-                                    {/* Calendar events */}
-                                    <UpcomingMeetings embedded={true} />
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Analytics */}
-                        <AnalyticsDashboard roleKey={userRoleKey} />
-                    </div>
-                )}
-
-                {/* ═══════════════════════════════════════════════════════════
-                    IMPORTANT TAB
-                ═══════════════════════════════════════════════════════════ */}
-                {activeTab === 'important' && (
-                    <div className="w-full flex flex-col gap-6 mb-12">
-                        <MeetingAlerts />
-                        <div className="w-full h-[820px] xl:h-[900px]">
-                            <ErrorBoundary name="the inbox"><SplitInbox inbox={inbox} mode="important" onEmailRead={handleEmailRead} roleKey={userRoleKey} /></ErrorBoundary>
-                        </div>
-                    </div>
-                )}
-
-                {/* ═══════════════════════════════════════════════════════════
-                    ALL MAIL TAB
-                ═══════════════════════════════════════════════════════════ */}
-                {activeTab === 'all' && (
-                    <div className="w-full flex flex-col gap-6 mb-12">
-                        <div className="w-full h-[820px] xl:h-[900px]">
-                            <ErrorBoundary name="the inbox"><SplitInbox inbox={inbox} mode="all" onEmailRead={handleEmailRead} roleKey={userRoleKey} /></ErrorBoundary>
-                        </div>
-                    </div>
-                )}
-
-                {/* ═══════════════════════════════════════════════════════════
-                    CALENDAR & MEETINGS TAB
-                ═══════════════════════════════════════════════════════════ */}
-                {activeTab === 'calendar' && (
-                    <div className="w-full flex flex-col gap-6 mb-12">
-                        <MeetingAlerts />
-                        <div className="grid grid-cols-1 xl:grid-cols-[1fr_400px] gap-6">
-                            <div className="w-full h-[820px] xl:h-[900px]">
-                                <MailSpecialistTimeline fullWidth={true} />
-                            </div>
-                            <div className="h-[820px] xl:h-[900px]">
-                                <UpcomingMeetings />
-                            </div>
-                        </div>
-
-                        {/* Auto-Reply Activity Log */}
-                        <div className="glass-panel p-5">
-                            <AutoReplyLog />
-                        </div>
-                    </div>
-                )}
-
-                {/* ═══════════════════════════════════════════════════════════
-                    FLOATING TO-DO BUTTON (visible on all tabs)
-                ═══════════════════════════════════════════════════════════ */}
-                <div className="fixed bottom-8 right-8 z-50 flex flex-col items-end gap-3">
-                    {/* To-Do popup */}
-                    {todoOpen && (
-                        <div className="glass-panel w-80 max-h-[420px] flex flex-col shadow-[0_0_30px_rgba(177,158,239,0.15)] border-nexus-primary/20 animate-in slide-in-from-bottom-4 fade-in">
-                            <div className="flex items-center justify-between p-3 border-b border-white/10">
-                                <h3 className="text-sm font-semibold text-nexus-text flex items-center gap-2">
-                                    <CheckSquare className="w-4 h-4 text-nexus-primary" /> To-Do
-                                </h3>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-[10px] text-nexus-textMuted font-mono">{pendingTodos.length} pending</span>
-                                    <button onClick={() => setTodoOpen(false)} className="text-nexus-textMuted hover:text-white transition-colors">
-                                        <X className="w-4 h-4" />
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Add new to-do */}
-                            <div className="flex gap-2 p-3 border-b border-white/5">
-                                <input
-                                    type="text"
-                                    value={newTodo}
-                                    onChange={(e) => setNewTodo(e.target.value)}
-                                    onKeyDown={(e) => e.key === 'Enter' && addTodo()}
-                                    placeholder="Add a task..."
-                                    className="flex-1 bg-white/5 border border-nexus-border rounded-lg px-3 py-2 text-xs text-nexus-text placeholder:text-nexus-textMuted/50 outline-none focus:border-nexus-primary/50 transition-colors"
-                                />
-                                <button
-                                    onClick={addTodo}
-                                    className="px-2.5 py-2 bg-nexus-primary/20 hover:bg-nexus-primary/30 text-nexus-primary rounded-lg transition-colors"
-                                >
-                                    <Plus className="w-3.5 h-3.5" />
-                                </button>
-                            </div>
-
-                            {/* Todo list */}
-                            <div className="flex flex-col gap-1 p-2 flex-1 overflow-y-auto custom-scrollbar max-h-[280px]">
-                                {pendingTodos.map(todo => (
-                                    <div key={todo.id} className="flex items-center gap-2.5 p-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] transition-colors group">
-                                        <input
-                                            type="checkbox"
-                                            checked={false}
-                                            onChange={() => toggleTodo(todo.id)}
-                                            className="accent-nexus-primary rounded cursor-pointer flex-shrink-0"
-                                        />
-                                        <span className="text-xs text-nexus-text flex-1 truncate">{todo.text}</span>
-                                        <button onClick={() => deleteTodo(todo.id)} className="opacity-0 group-hover:opacity-100 transition-opacity text-nexus-textMuted hover:text-red-400">
-                                            <Trash2 className="w-3 h-3" />
-                                        </button>
-                                    </div>
-                                ))}
-                                {doneTodos.slice(0, 3).map(todo => (
-                                    <div key={todo.id} className="flex items-center gap-2.5 p-2 rounded-lg opacity-40 group">
-                                        <input
-                                            type="checkbox"
-                                            checked={true}
-                                            onChange={() => toggleTodo(todo.id)}
-                                            className="accent-nexus-primary rounded cursor-pointer flex-shrink-0"
-                                        />
-                                        <span className="text-xs text-nexus-textMuted flex-1 truncate line-through">{todo.text}</span>
-                                        <button onClick={() => deleteTodo(todo.id)} className="opacity-0 group-hover:opacity-100 transition-opacity text-nexus-textMuted hover:text-red-400">
-                                            <Trash2 className="w-3 h-3" />
-                                        </button>
-                                    </div>
-                                ))}
-                                {todos.length === 0 && (
-                                    <div className="flex flex-col items-center justify-center py-6 gap-2 opacity-30">
-                                        <CheckSquare className="w-6 h-6 text-nexus-primary" />
-                                        <p className="text-[10px] text-nexus-textMuted">No tasks yet</p>
-                                    </div>
+    const sidebar = (
+        <nav className="flex flex-col h-full" aria-label="Main">
+            <div className="px-5 pt-5 pb-4 flex items-center gap-2.5">
+                <span className="airmail w-7 h-5 rounded-[3px] ring-1 ring-line" aria-hidden />
+                <span className="h-display text-lg font-[800]">Nexus Mail</span>
+                <button className="ml-auto md:hidden btn btn-ghost !p-1.5" onClick={() => setNavOpen(false)} aria-label="Close menu">
+                    <X className="w-4 h-4" />
+                </button>
+            </div>
+            <div className="px-3">
+                <button className="btn btn-primary w-full" onClick={handleSync} disabled={syncing}>
+                    {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                    {syncing ? (syncProgress ? `Sorting… ${syncProgress}` : 'Checking Gmail…') : 'Sync now'}
+                </button>
+                <p className="text-[11px] text-muted mt-1.5 text-center" aria-live="polite">{relativeSync(lastSync, clock)}</p>
+            </div>
+            <ul className="mt-4 px-3 space-y-0.5">
+                {nav.map((item) => {
+                    const Icon = item.icon;
+                    const active = view === item.id;
+                    return (
+                        <li key={item.id}>
+                            <button
+                                onClick={() => { setView(item.id); setNavOpen(false); }}
+                                aria-current={active ? 'page' : undefined}
+                                className={clsx(
+                                    'w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors',
+                                    active ? 'bg-ink text-paper font-medium' : 'text-ink/80 hover:bg-sunk',
                                 )}
-                            </div>
+                            >
+                                <Icon className="w-4 h-4 shrink-0" />
+                                <span className="flex-1 text-left">{item.label}</span>
+                                {item.count !== undefined && (
+                                    <span className={clsx('text-xs tabular-nums', active ? 'text-paper/70' : 'text-muted')}>{item.count}</span>
+                                )}
+                            </button>
+                        </li>
+                    );
+                })}
+            </ul>
+            <div className="mt-auto px-3 pb-4 space-y-0.5">
+                <button className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-ink/80 hover:bg-sunk" onClick={toggleTheme}>
+                    {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />} {dark ? 'Light theme' : 'Dark theme'}
+                </button>
+                <button className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-ink/80 hover:bg-sunk" onClick={() => navigate('/profile')}>
+                    <Settings className="w-4 h-4" /> Settings
+                </button>
+                <button className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-ink/80 hover:bg-sunk" onClick={logout}>
+                    <LogOut className="w-4 h-4" /> Sign out
+                </button>
+                {profile.email && <p className="px-3 pt-2 text-[11px] text-muted truncate" title={profile.email}>{profile.email}</p>}
+            </div>
+        </nav>
+    );
+
+    if (loading) {
+        return (
+            <div className="min-h-screen flex items-center justify-center gap-2 text-muted" role="status">
+                <Loader2 className="w-4 h-4 animate-spin" /> Opening your inbox…
+            </div>
+        );
+    }
+
+    return (
+        <div className="h-[100dvh] flex flex-col bg-paper text-ink">
+            <CommandPalette onAction={handleCommand} />
+
+            <div className="flex flex-1 min-h-0">
+                {/* Sidebar: fixed on desktop, drawer on mobile */}
+                <aside className="hidden md:block w-[232px] shrink-0 border-r border-line bg-paper">{sidebar}</aside>
+                {navOpen && (
+                    <div className="md:hidden fixed inset-0 z-50 flex">
+                        <div className="w-[260px] bg-paper border-r border-line shadow-lift">{sidebar}</div>
+                        <button className="flex-1 bg-ink/30" aria-label="Close menu" onClick={() => setNavOpen(false)} />
+                    </div>
+                )}
+
+                <main className="flex-1 min-w-0 flex flex-col min-h-0">
+                    {/* Mobile top bar */}
+                    <div className="md:hidden flex items-center gap-2 px-3 py-2 border-b border-line bg-surface">
+                        <button className="btn btn-ghost !p-2" onClick={() => setNavOpen(true)} aria-label="Open menu">
+                            <Menu className="w-5 h-5" />
+                        </button>
+                        <span className="font-medium">{nav.find((n) => n.id === view)?.label}</span>
+                        <button className="ml-auto btn !py-1.5" onClick={handleSync} disabled={syncing}>
+                            {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} Sync
+                        </button>
+                    </div>
+
+                    {loadError && (
+                        <div className="flex items-center gap-3 px-5 py-2.5 bg-airred/[0.07] border-b border-airred/30 text-sm" role="alert">
+                            <span className="flex-1">{loadError}</span>
+                            <button className="btn !py-1" onClick={() => { setLoading(true); fetchData(); }}>Try again</button>
                         </div>
                     )}
 
-                    {/* Floating circular button */}
-                    <button
-                        onClick={() => setTodoOpen(!todoOpen)}
-                        className={`w-14 h-14 rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(177,158,239,0.3)] transition-all hover:scale-110 ${
-                            todoOpen
-                                ? 'bg-nexus-primary text-white rotate-45'
-                                : 'bg-nexus-primary/90 text-white hover:bg-nexus-primary'
-                        }`}
-                        title="To-Do List"
-                    >
-                        {todoOpen ? <X className="w-6 h-6" /> : (
-                            <div className="relative">
-                                <CheckSquare className="w-6 h-6" />
-                                {pendingTodos.length > 0 && (
-                                    <span className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-red-500 text-[9px] font-bold text-white flex items-center justify-center">
-                                        {pendingTodos.length}
-                                    </span>
-                                )}
-                            </div>
-                        )}
-                    </button>
-                </div>
+                    <div className="flex-1 min-h-0">
+                        <ErrorBoundary name="this view">
+                            {view === 'today' && (
+                                <TodayView
+                                    name={profile.name}
+                                    priority={priority}
+                                    needsReply={needsReply}
+                                    lanes={lanes}
+                                    emailTasks={emailTasks}
+                                    todos={todos}
+                                    onTodosChange={updateTodos}
+                                    onToggleTask={setTaskStatus}
+                                    onOpenEmail={(id) => openEmail(id, 'priority')}
+                                    onOpenReply={(id) => openEmail(id, 'replies')}
+                                    onGo={(v) => setView(v as View)}
+                                    alertsKey={alertsKey}
+                                    hasMail={inbox.length > 0}
+                                    onSync={handleSync}
+                                    syncing={syncing}
+                                />
+                            )}
+                            {view === 'priority' && (
+                                <InboxView
+                                    {...inboxShared}
+                                    title="Priority"
+                                    description="Mail from people and services that matter to you, newest first."
+                                    threads={priority}
+                                    emptyState={<p className="text-sm text-muted">Nothing needs you right now. New priority mail will show up here after a sync.</p>}
+                                />
+                            )}
+                            {view === 'all' && (
+                                <InboxView
+                                    {...inboxShared}
+                                    title="All mail"
+                                    description="Everything Nexus has sorted from the last 30 days."
+                                    threads={inbox}
+                                    showLaneFilter
+                                    emptyState={
+                                        <div>
+                                            <p className="text-ink font-medium">No mail yet.</p>
+                                            <p className="text-sm text-muted mt-1">Sync to pull in the last 30 days from Gmail.</p>
+                                            <button className="btn btn-primary mt-3" onClick={handleSync} disabled={syncing}>Sync now</button>
+                                        </div>
+                                    }
+                                />
+                            )}
+                            {view === 'replies' && (
+                                <InboxView
+                                    {...inboxShared}
+                                    title="Needs reply"
+                                    description="People waiting on an answer from you. Sending a reply from Nexus clears it from this list."
+                                    threads={needsReply}
+                                    emptyState={<p className="text-sm text-muted">You're not keeping anyone waiting.</p>}
+                                />
+                            )}
+                            {view === 'tasks' && (
+                                <TasksView
+                                    emailTasks={emailTasks}
+                                    todos={todos}
+                                    onTodosChange={updateTodos}
+                                    onToggleTask={setTaskStatus}
+                                    onOpenEmail={(id) => openEmail(id, 'all')}
+                                />
+                            )}
+                            {view === 'calendar' && (
+                                <div className="h-full overflow-y-auto">
+                                    <div className="max-w-5xl mx-auto px-5 lg:px-10 py-8 space-y-6">
+                                        <header>
+                                            <h1 className="h-display text-[28px] font-[650] leading-none">Calendar</h1>
+                                            <p className="text-sm text-muted mt-2">Meeting requests found in your mail, and what is coming up on Google Calendar.</p>
+                                        </header>
+                                        <MeetingAlerts key={`cal-${alertsKey}`} />
+                                        <UpcomingMeetings />
+                                        <section className="panel p-5"><AutoReplyLog /></section>
+                                    </div>
+                                </div>
+                            )}
+                            {view === 'insights' && (
+                                <div className="h-full overflow-y-auto">
+                                    <div className="max-w-6xl mx-auto px-5 lg:px-10 py-8 space-y-6">
+                                        <header>
+                                            <h1 className="h-display text-[28px] font-[650] leading-none">Insights</h1>
+                                            <p className="text-sm text-muted mt-2">What lands in your inbox, who writes most, and how quickly you reply.</p>
+                                        </header>
+                                        <Suspense fallback={<p className="text-sm text-muted">Loading charts…</p>}><AnalyticsDashboard roleKey={roleKey} /></Suspense>
+                                        <div className="h-[640px]"><MailSpecialistTimeline fullWidth /></div>
+                                    </div>
+                                </div>
+                            )}
+                        </ErrorBoundary>
+                    </div>
+                </main>
+            </div>
         </div>
     );
 }

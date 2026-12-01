@@ -11,8 +11,8 @@ Inspired by MemGPT, AutoGen memory, and production RAG systems.
 """
 
 import json
-from datetime import datetime, timezone, timedelta
-from typing import Any, Optional
+from datetime import datetime, timezone
+from typing import Any
 
 import structlog
 

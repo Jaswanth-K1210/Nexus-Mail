@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useTheme } from '../lib/theme';
 import { useNavigate } from 'react-router-dom';
 import {
     User, RefreshCw, Sun, Moon, LogOut, Settings,
@@ -148,7 +149,9 @@ function prefsEqual(a: UserPreferences, b: UserPreferences): boolean {
 export default function UserProfile() {
     const navigate = useNavigate();
     const [activeSection, setActiveSection] = useState<SettingsSection>('profile');
-    const [isDarkMode, setIsDarkMode] = useState(true);
+    // Theme is app-wide and persisted (previously this toggle only affected this page)
+    const { dark: isDarkMode, toggle: toggleTheme } = useTheme();
+    const setIsDarkMode = (wantDark: boolean) => { if (wantDark !== isDarkMode) toggleTheme(); };
     const [syncing, setSyncing] = useState(false);
 
     // User info (read-only)
@@ -346,7 +349,7 @@ export default function UserProfile() {
                                         referrerPolicy="no-referrer"
                                     />
                                 ) : (
-                                    <div className="w-20 h-20 rounded-full bg-gradient-to-br from-nexus-primary to-blue-500 flex items-center justify-center text-3xl font-bold text-white">
+                                    <div className="w-20 h-20 rounded-full bg-airblue flex items-center justify-center text-3xl font-bold text-onaccent">
                                         {userInfo.name ? userInfo.name[0].toUpperCase() : userInfo.email ? userInfo.email[0].toUpperCase() : 'U'}
                                     </div>
                                 )}
@@ -368,9 +371,10 @@ export default function UserProfile() {
                         {/* Details */}
                         <div className="glass-panel p-6 space-y-5">
                             <div>
-                                <label className="block text-xs font-medium text-nexus-textMuted uppercase tracking-wide mb-2">Email Address</label>
+                                <label htmlFor="profile-email" className="block text-xs font-medium text-nexus-textMuted mb-2">Email address</label>
                                 <div className="flex items-center gap-3">
                                     <input
+                                        id="profile-email"
                                         type="email"
                                         value={userInfo.email}
                                         disabled
@@ -382,8 +386,9 @@ export default function UserProfile() {
                                 </div>
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-nexus-textMuted uppercase tracking-wide mb-2">Full Name</label>
+                                <label htmlFor="profile-name" className="block text-xs font-medium text-nexus-textMuted mb-2">Full name</label>
                                 <input
+                                    id="profile-name"
                                     type="text"
                                     value={userInfo.name}
                                     disabled
@@ -458,7 +463,7 @@ export default function UserProfile() {
                                 <Briefcase className="w-4 h-4 text-nexus-primary" />
                                 <h3 className="text-base font-semibold text-nexus-text">Your Role</h3>
                                 {prefs.roleKey !== savedPrefs.roleKey && (
-                                    <span className="text-[10px] text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">Changed</span>
+                                    <span className="text-[10px] text-amber-700 dark:text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">Changed</span>
                                 )}
                             </div>
                             <div className="grid grid-cols-2 gap-2">
@@ -470,11 +475,7 @@ export default function UserProfile() {
                                             ...prev, role: r.label, roleKey: r.key,
                                             industry: '', companySize: '', importantSenders: [],
                                         }))}
-                                        className={`px-3 py-2.5 rounded-xl text-sm font-medium border transition-all text-left flex items-center gap-2 ${
-                                            prefs.roleKey === r.key
-                                                ? 'bg-nexus-primary/20 border-nexus-primary text-nexus-primary shadow-[0_0_15px_rgba(177,158,239,0.2)]'
-                                                : 'border-nexus-border text-nexus-textMuted hover:border-nexus-primary/40 hover:text-nexus-text bg-white/5'
-                                        }`}
+                                        className={`px-3 py-2.5 rounded-xl text-sm font-medium border transition-all text-left flex items-center gap-2 ${ prefs.roleKey === r.key ? 'bg-nexus-primary/20 border-nexus-primary text-nexus-primary' : 'border-nexus-border text-nexus-textMuted hover:border-nexus-primary/40 hover:text-nexus-text bg-white/5' }`}
                                     >
                                         <span>{r.emoji}</span>
                                         <span>{r.label}</span>
@@ -489,21 +490,17 @@ export default function UserProfile() {
                                 <Building2 className="w-4 h-4 text-nexus-primary" />
                                 <h3 className="text-base font-semibold text-nexus-text">{roleOpts.industryTitle} & {roleOpts.sizeTitle}</h3>
                                 {(prefs.industry !== savedPrefs.industry || prefs.companySize !== savedPrefs.companySize) && (
-                                    <span className="text-[10px] text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">Changed</span>
+                                    <span className="text-[10px] text-amber-700 dark:text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">Changed</span>
                                 )}
                             </div>
                             <div>
-                                <label className="text-xs text-nexus-textMuted uppercase tracking-wide font-medium mb-2 block">{roleOpts.industryTitle}</label>
+                                <label className="text-xs text-nexus-textMuted font-medium mb-2 block">{roleOpts.industryTitle}</label>
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                     {roleOpts.industries.map(ind => (
                                         <button
                                             key={ind}
                                             onClick={() => updatePref('industry', ind)}
-                                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all ${
-                                                prefs.industry === ind
-                                                    ? 'bg-blue-500/20 border-blue-400 text-blue-300'
-                                                    : 'border-nexus-border text-nexus-textMuted hover:border-blue-500/50 bg-white/5'
-                                            }`}
+                                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all ${ prefs.industry === ind ? 'bg-blue-500/20 border-blue-400 text-blue-700 dark:text-blue-300' : 'border-nexus-border text-nexus-textMuted hover:border-blue-500/50 bg-white/5' }`}
                                         >
                                             {ind}
                                         </button>
@@ -511,17 +508,13 @@ export default function UserProfile() {
                                 </div>
                             </div>
                             <div>
-                                <label className="text-xs text-nexus-textMuted uppercase tracking-wide font-medium mb-2 block">{roleOpts.sizeTitle}</label>
+                                <label className="text-xs text-nexus-textMuted font-medium mb-2 block">{roleOpts.sizeTitle}</label>
                                 <div className="flex gap-2 flex-wrap">
                                     {roleOpts.sizes.map(size => (
                                         <button
                                             key={size}
                                             onClick={() => updatePref('companySize', size)}
-                                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all ${
-                                                prefs.companySize === size
-                                                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                                                    : 'border-nexus-border text-nexus-textMuted hover:border-emerald-500/50 bg-white/5'
-                                            }`}
+                                            className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all ${ prefs.companySize === size ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300' : 'border-nexus-border text-nexus-textMuted hover:border-emerald-500/50 bg-white/5' }`}
                                         >
                                             {size}
                                         </button>
@@ -536,7 +529,7 @@ export default function UserProfile() {
                                 <Users className="w-4 h-4 text-nexus-primary" />
                                 <h3 className="text-base font-semibold text-nexus-text">Who matters most?</h3>
                                 {JSON.stringify(prefs.importantSenders) !== JSON.stringify(savedPrefs.importantSenders) && (
-                                    <span className="text-[10px] text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">Changed</span>
+                                    <span className="text-[10px] text-amber-700 dark:text-amber-400 bg-amber-400/10 px-1.5 py-0.5 rounded">Changed</span>
                                 )}
                             </div>
                             <p className="text-xs text-nexus-textMuted">Emails from these groups get elevated priority automatically.</p>
@@ -545,11 +538,7 @@ export default function UserProfile() {
                                     <button
                                         key={sender}
                                         onClick={() => toggleSender(sender)}
-                                        className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all text-left ${
-                                            prefs.importantSenders.includes(sender)
-                                                ? 'bg-purple-500/20 border-purple-400 text-purple-300'
-                                                : 'border-nexus-border text-nexus-textMuted hover:border-purple-500/50 bg-white/5'
-                                        }`}
+                                        className={`px-3 py-2 rounded-lg text-xs font-medium border transition-all text-left ${ prefs.importantSenders.includes(sender) ? 'bg-purple-500/20 border-purple-400 text-purple-700 dark:text-purple-300' : 'border-nexus-border text-nexus-textMuted hover:border-purple-500/50 bg-white/5' }`}
                                     >
                                         {sender}
                                     </button>
@@ -583,7 +572,7 @@ export default function UserProfile() {
                             </p>
                             {autoReplyEnabled && (
                                 <div>
-                                    <label className="text-xs text-nexus-textMuted uppercase tracking-wide font-medium mb-2 block">Auto-reply for these categories</label>
+                                    <label className="text-xs text-nexus-textMuted font-medium mb-2 block">Auto-reply for these categories</label>
                                     <div className="flex flex-wrap gap-2">
                                         {['newsletter', 'transactional', 'social', 'promotional', 'requires_response'].map(cat => (
                                             <button
@@ -595,11 +584,7 @@ export default function UserProfile() {
                                                     setAutoReplyCategories(newCats);
                                                     try { await api.put('/auto-reply/settings', { enabled: true, categories: newCats }); } catch { /* best-effort; toggle stays local */ }
                                                 }}
-                                                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all capitalize ${
-                                                    autoReplyCategories.includes(cat)
-                                                        ? 'bg-nexus-primary/20 border-nexus-primary text-nexus-primary'
-                                                        : 'border-nexus-border text-nexus-textMuted hover:border-nexus-primary/40 bg-white/5'
-                                                }`}
+                                                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all capitalize ${ autoReplyCategories.includes(cat) ? 'bg-nexus-primary/20 border-nexus-primary text-nexus-primary' : 'border-nexus-border text-nexus-textMuted hover:border-nexus-primary/40 bg-white/5' }`}
                                             >
                                                 {cat.replace('_', ' ')}
                                             </button>
@@ -617,7 +602,7 @@ export default function UserProfile() {
                             <div className="glass-panel p-5 border border-nexus-primary/20 bg-nexus-primary/5">
                                 <div className="flex items-center gap-2 mb-2">
                                     <Sparkles className="w-4 h-4 text-nexus-primary" />
-                                    <span className="text-xs font-semibold text-nexus-primary uppercase tracking-wide">AI Persona (injected into classifier)</span>
+                                    <span className="text-xs font-semibold text-nexus-primary ">AI Persona (injected into classifier)</span>
                                 </div>
                                 <p className="text-sm text-nexus-text leading-relaxed">{personaPreview}</p>
                             </div>
@@ -628,11 +613,7 @@ export default function UserProfile() {
                             <button
                                 onClick={handleSave}
                                 disabled={saving || !hasUnsavedChanges}
-                                className={`flex items-center gap-2 px-6 py-3 rounded-lg text-sm font-semibold transition-all ${
-                                    hasUnsavedChanges
-                                        ? 'bg-nexus-primary text-white hover:bg-nexus-primary/90 shadow-[0_0_20px_rgba(177,158,239,0.3)]'
-                                        : 'bg-white/5 text-nexus-textMuted cursor-not-allowed'
-                                } ${saving ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                className={`flex items-center gap-2 px-6 py-3 rounded-lg text-sm font-semibold transition-all ${ hasUnsavedChanges ? 'bg-nexus-primary text-onaccent hover:bg-nexus-primary/90' : 'bg-white/5 text-nexus-textMuted cursor-not-allowed' } ${saving ? 'opacity-50 cursor-not-allowed' : ''}`}
                             >
                                 {saving ? (
                                     <><RefreshCw className="w-4 h-4 animate-spin" /> Saving...</>
@@ -704,14 +685,14 @@ export default function UserProfile() {
                                         onClick={() => setIsDarkMode(true)}
                                         className={`glass-panel px-6 py-4 rounded-lg flex items-center gap-3 transition-all ${isDarkMode ? 'ring-2 ring-nexus-primary' : ''}`}
                                     >
-                                        <Moon className="w-6 h-6 text-blue-400" />
+                                        <Moon className="w-6 h-6 text-blue-700 dark:text-blue-400" />
                                         <span className="text-nexus-text font-medium">Dark</span>
                                     </button>
                                     <button
                                         onClick={() => setIsDarkMode(false)}
                                         className={`glass-panel px-6 py-4 rounded-lg flex items-center gap-3 transition-all ${!isDarkMode ? 'ring-2 ring-nexus-primary' : ''}`}
                                     >
-                                        <Sun className="w-6 h-6 text-amber-400" />
+                                        <Sun className="w-6 h-6 text-amber-700 dark:text-amber-400" />
                                         <span className="text-nexus-text font-medium">Light</span>
                                     </button>
                                 </div>
@@ -760,7 +741,7 @@ export default function UserProfile() {
                                 <div className="flex items-center gap-3 glass-panel px-4 py-3 rounded-lg w-fit">
                                     <Mail className="w-5 h-5 text-nexus-primary" />
                                     <span className="text-nexus-text">{userInfo.email}</span>
-                                    <span className="text-xs bg-green-500/20 text-green-400 px-2 py-1 rounded">Connected</span>
+                                    <span className="text-xs bg-green-500/20 text-green-700 dark:text-green-400 px-2 py-1 rounded">Connected</span>
                                 </div>
                             </div>
                             <div className="border-t border-nexus-border pt-6">
@@ -768,7 +749,7 @@ export default function UserProfile() {
                                 <p className="text-sm text-nexus-textMuted mb-4">Manage your current session.</p>
                                 <button
                                     onClick={handleLogout}
-                                    className="glass-button px-6 py-3 rounded-lg flex items-center gap-2 text-red-400 hover:bg-red-500/10 transition-colors"
+                                    className="glass-button px-6 py-3 rounded-lg flex items-center gap-2 text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-colors"
                                 >
                                     <LogOut className="w-5 h-5" />
                                     Logout
@@ -785,8 +766,8 @@ export default function UserProfile() {
                         <h2 className="text-2xl font-bold text-nexus-text">Integrations</h2>
                         <div className="glass-panel p-6 space-y-6">
                             {[
-                                { icon: Mail, iconColor: 'text-red-400', name: 'Gmail', desc: 'Primary email integration', connected: true },
-                                { icon: KeyRound, iconColor: 'text-blue-400', name: 'Google Calendar', desc: 'Calendar sync', connected: userInfo.calendarConnected },
+                                { icon: Mail, iconColor: 'text-red-700 dark:text-red-400', name: 'Gmail', desc: 'Primary email integration', connected: true },
+                                { icon: KeyRound, iconColor: 'text-blue-700 dark:text-blue-400', name: 'Google Calendar', desc: 'Calendar sync', connected: userInfo.calendarConnected },
                             ].map((item, i) => (
                                 <div key={item.name} className={`flex items-center justify-between ${i > 0 ? 'border-t border-nexus-border pt-6' : ''}`}>
                                     <div className="flex items-center gap-4">
@@ -798,11 +779,7 @@ export default function UserProfile() {
                                             <p className="text-sm text-nexus-textMuted">{item.desc}</p>
                                         </div>
                                     </div>
-                                    <span className={`text-xs px-3 py-1 rounded-full ${
-                                        item.connected
-                                            ? 'bg-green-500/20 text-green-400'
-                                            : 'bg-white/10 text-nexus-textMuted'
-                                    }`}>
+                                    <span className={`text-xs px-3 py-1 rounded-full ${ item.connected ? 'bg-green-500/20 text-green-700 dark:text-green-400' : 'bg-white/10 text-nexus-textMuted' }`}>
                                         {item.connected ? 'Connected' : 'Not connected'}
                                     </span>
                                 </div>
@@ -855,7 +832,7 @@ export default function UserProfile() {
     }
 
     return (
-        <div className={`min-h-screen font-sans ${isDarkMode ? '' : 'light-theme bg-[#F5F5F7] text-[#1d1d1f]'} transition-colors duration-500`}>
+        <div className="min-h-screen font-sans bg-paper text-ink">
             <div className="min-h-screen bg-nexus-bg text-nexus-text flex">
                 {/* Sidebar */}
                 <aside className="w-72 border-r border-nexus-border p-6 flex flex-col">
@@ -877,11 +854,7 @@ export default function UserProfile() {
                             <button
                                 key={item.id}
                                 onClick={() => setActiveSection(item.id)}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all ${
-                                    activeSection === item.id
-                                        ? 'bg-nexus-primary/10 text-nexus-primary'
-                                        : 'text-nexus-textMuted hover:text-nexus-text hover:bg-white/5'
-                                }`}
+                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all ${ activeSection === item.id ? 'bg-nexus-primary/10 text-nexus-primary' : 'text-nexus-textMuted hover:text-nexus-text hover:bg-white/5' }`}
                             >
                                 <item.icon className="w-5 h-5" />
                                 <span className="font-medium">{item.label}</span>
@@ -892,7 +865,7 @@ export default function UserProfile() {
                     <div className="border-t border-nexus-border pt-6 mt-6">
                         <button
                             onClick={handleLogout}
-                            className="w-full flex items-center gap-3 px-4 py-3 rounded-lg text-red-400 hover:bg-red-500/10 transition-all"
+                            className="w-full flex items-center gap-3 px-4 py-3 rounded-lg text-red-700 dark:text-red-400 hover:bg-red-500/10 transition-all"
                         >
                             <LogOut className="w-5 h-5" />
                             <span className="font-medium">Logout</span>
@@ -905,7 +878,7 @@ export default function UserProfile() {
                     {/* Unsaved changes banner */}
                     {hasUnsavedChanges && (
                         <div className="flex items-center justify-between px-8 py-3 bg-amber-500/10 border-b border-amber-500/20">
-                            <div className="flex items-center gap-2 text-amber-400">
+                            <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
                                 <AlertTriangle className="w-4 h-4" />
                                 <span className="text-sm font-medium">You have unsaved changes</span>
                             </div>
@@ -920,7 +893,7 @@ export default function UserProfile() {
                                 <button
                                     onClick={handleSave}
                                     disabled={saving}
-                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-nexus-primary text-white hover:bg-nexus-primary/90 transition-colors disabled:opacity-50"
+                                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-nexus-primary text-onaccent hover:bg-nexus-primary/90 transition-colors disabled:opacity-50"
                                 >
                                     {saving ? (
                                         <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Saving...</>

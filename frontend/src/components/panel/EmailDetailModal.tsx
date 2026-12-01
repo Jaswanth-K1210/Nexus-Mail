@@ -1,33 +1,36 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Send, Archive, CornerUpLeft, User, Calendar, Loader2, Brain, AlertTriangle, ShieldAlert, MessageSquare, RefreshCw, ClipboardCheck, FileSignature, Banknote, FileCheck, Bell } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import {
+    X, Send, Archive, Loader2, ShieldAlert, RefreshCw, PenLine, ChevronDown,
+    ImageOff, MessageSquare,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
+import toast from 'react-hot-toast';
+import clsx from 'clsx';
 import api from '../../api';
+import { sanitizeHTML } from '../../utils/sanitize';
+import { humanCategory, initials, riskText } from '../../lib/mail';
+import { useKeyboardShortcut } from '../../hooks/useKeyboardShortcut';
 
-interface EmailDetailModalProps {
-    isOpen: boolean;
-    onClose: () => void;
-    emailId: string;
-}
-
-type RiskFlag = string | { description?: string; [k: string]: string | undefined };
 type ActionItem = string | { task?: string; action?: string; due_date?: string; deadline?: string; assignee?: string };
 
-interface EmailDetail {
+interface EmailDetailData {
+    _id?: string;
     gmail_id?: string;
     thread_id?: string;
     subject?: string;
     snippet?: string;
     body_text?: string;
+    body_html?: string;
     sender_name?: string;
     sender_email?: string;
     received_at: string;
     category?: string;
-    priority_score: number;
+    priority_score?: number;
     suggested_action?: string;
     summary?: string;
     ai_summary?: string;
-    risk_flags?: RiskFlag[];
+    risk_flags?: unknown[];
     action_items?: ActionItem[];
 }
 
@@ -38,95 +41,163 @@ interface Draft {
     ai_confidence: number;
 }
 
-export function EmailDetailModal({ isOpen, onClose, emailId }: EmailDetailModalProps) {
-    const [email, setEmail] = useState<EmailDetail | null>(null);
-    const [threadMessages, setThreadMessages] = useState<EmailDetail[]>([]);
+export interface EmailDetailProps {
+    emailId: string;
+    onClose?: () => void;
+    onArchived?: (id: string) => void;
+    onRead?: (id: string) => void;
+    onReplied?: (id: string) => void;
+    /** action-item statuses keyed `${emailId}_${index}` (same ids as /assistant/timeline) */
+    taskStatuses?: Record<string, string>;
+    onToggleTask?: (taskId: string, done: boolean) => void;
+}
+
+const NO_DRAFT_CATEGORIES = new Set(['spam', 'promotional', 'newsletter']);
+const BASE_CATEGORIES = ['important', 'requires_response', 'meeting_invitation', 'newsletter', 'promotional', 'social', 'transactional', 'spam'];
+const REFINE_STYLES: { key: string; label: string }[] = [
+    { key: 'polish', label: 'Polish' },
+    { key: 'shorter', label: 'Shorter' },
+    { key: 'formal', label: 'More formal' },
+    { key: 'casual', label: 'More casual' },
+];
+
+const ACTION_COPY: Record<string, string> = {
+    'ACTION REQUIRED': 'Needs action from you',
+    'REVIEW ONLY': 'Worth a read',
+    'LOW RELEVANCE': 'Low relevance',
+    'AUTO-ARCHIVE': 'Safe to archive',
+};
+
+/** Sanitise sender HTML and, unless allowed, neutralise remote images (tracking pixels). */
+function prepareHtml(html: string, showImages: boolean): { html: string; blocked: number } {
+    const clean = sanitizeHTML(html);
+    if (typeof DOMParser === 'undefined') return { html: clean, blocked: 0 };
+    const doc = new DOMParser().parseFromString(clean, 'text/html');
+    doc.querySelectorAll('style, link').forEach((n) => n.remove());
+    let blocked = 0;
+    doc.querySelectorAll('img').forEach((img) => {
+        const src = img.getAttribute('src') || '';
+        if (!showImages && /^https?:/i.test(src)) {
+            img.removeAttribute('src');
+            img.setAttribute('alt', img.getAttribute('alt') || '');
+            blocked++;
+        }
+    });
+    doc.querySelectorAll('a').forEach((a) => {
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer nofollow');
+    });
+    return { html: doc.body.innerHTML, blocked };
+}
+
+function errorDetail(err: unknown, fallback: string) {
+    return (isAxiosError(err) && typeof err.response?.data?.detail === 'string' && err.response.data.detail) || fallback;
+}
+
+export function EmailDetail({ emailId, onClose, onArchived, onRead, onReplied, taskStatuses = {}, onToggleTask }: EmailDetailProps) {
+    const [email, setEmail] = useState<EmailDetailData | null>(null);
+    const [threadMessages, setThreadMessages] = useState<EmailDetailData[]>([]);
     const [draft, setDraft] = useState<Draft | null>(null);
     const [draftBody, setDraftBody] = useState('');
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [sending, setSending] = useState(false);
     const [generating, setGenerating] = useState(false);
-    const [refining, setRefining] = useState<string | null>(null); // which style is refining
+    const [refining, setRefining] = useState<string | null>(null);
     const [showThread, setShowThread] = useState(false);
     const [showReclassify, setShowReclassify] = useState(false);
-    const [reclassifying, setReclassifying] = useState(false);
+    const [showImages, setShowImages] = useState(false);
+    const [archiving, setArchiving] = useState(false);
 
     useEffect(() => {
-        if (isOpen && emailId) {
-            setLoading(true);
-            setDraft(null);
-            setDraftBody('');
-            setThreadMessages([]);
-            setShowThread(false);
+        let cancelled = false;
+        setLoading(true);
+        setLoadError(false);
+        setEmail(null);
+        setDraft(null);
+        setDraftBody('');
+        setThreadMessages([]);
+        setShowThread(false);
+        setShowReclassify(false);
+        setShowImages(false);
 
-            api.get(`/gmail/emails/${emailId}`).then(async (emailRes) => {
-                const emailData = emailRes.data;
-                setEmail(emailData);
+        (async () => {
+            try {
+                const { data } = await api.get(`/gmail/emails/${emailId}`);
+                if (cancelled) return;
+                setEmail(data);
+                onRead?.(emailId);
 
-                // Fetch thread messages if this email belongs to a thread
-                if (emailData.thread_id) {
-                    try {
-                        const threadRes = await api.get(`/gmail/threads/${emailData.thread_id}`);
-                        const msgs = threadRes.data.messages || [];
-                        if (msgs.length > 1) {
-                            setThreadMessages(msgs);
-                        }
-                    } catch {
-                        // Thread fetch is best-effort
+                const [threadRes, draftsRes] = await Promise.allSettled([
+                    data.thread_id ? api.get(`/gmail/threads/${data.thread_id}`) : Promise.resolve(null),
+                    api.get('/drafts'),
+                ]);
+                if (cancelled) return;
+                if (threadRes.status === 'fulfilled' && threadRes.value) {
+                    const msgs = threadRes.value.data.messages || [];
+                    if (msgs.length > 1) setThreadMessages(msgs);
+                }
+                if (draftsRes.status === 'fulfilled') {
+                    const found = (draftsRes.value.data.drafts || []).find((d: Draft) => d.email_id === emailId);
+                    if (found) {
+                        setDraft(found);
+                        setDraftBody(found.draft_body || '');
                     }
                 }
+            } catch {
+                if (!cancelled) setLoadError(true);
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        })();
+        return () => { cancelled = true; };
+        // onRead intentionally excluded: it changes identity every parent render
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [emailId]);
 
-                // Check if a pending draft already exists for this email
-                try {
-                    const draftsRes = await api.get('/drafts');
-                    const drafts = draftsRes.data.drafts || [];
-                    const foundDraft = drafts.find((d: Draft) => d.email_id === emailId);
-                    if (foundDraft) {
-                        setDraft(foundDraft);
-                        setDraftBody(foundDraft.draft_body || '');
-                    }
-                } catch {
-                    // Draft fetch is best-effort
-                }
-            }).catch(err => {
-                console.error("Failed to fetch email details", err);
-            }).finally(() => {
-                setLoading(false);
-            });
+    const body = useMemo(() => {
+        if (!email) return null;
+        if (email.body_html) return prepareHtml(email.body_html, showImages);
+        return null;
+    }, [email, showImages]);
 
-        } else {
-            setEmail(null);
-            setDraft(null);
-            setDraftBody('');
-            setThreadMessages([]);
+    const handleArchive = async () => {
+        try {
+            setArchiving(true);
+            const { data } = await api.post(`/gmail/emails/${emailId}/archive`);
+            toast.success(data?.gmail_archived === false ? 'Archived in Nexus. Sign in again to archive in Gmail too.' : 'Archived');
+            onArchived?.(emailId);
+        } catch (err) {
+            toast.error(errorDetail(err, "Couldn't archive this email."));
+        } finally {
+            setArchiving(false);
         }
-    }, [isOpen, emailId]);
+    };
 
     const handleSendDraft = async () => {
         if (!draft) return;
         try {
             setSending(true);
-            // Save any edits first
             if (draftBody !== draft.draft_body) {
                 await api.put(`/drafts/${draft._id}/edit`, { body: draftBody });
             }
             await api.post(`/drafts/${draft._id}/approve`);
-            onClose();
+            toast.success(`Reply sent to ${email?.sender_name || email?.sender_email || 'sender'}`);
+            setDraft(null);
+            setDraftBody('');
+            onReplied?.(emailId);
         } catch (err) {
-            console.error("Failed to send draft", err);
-            alert("Failed to send draft.");
+            toast.error(errorDetail(err, "Reply not sent. Check your Google connection and try again."));
         } finally {
             setSending(false);
         }
     };
 
     const handleGenerateDraft = async () => {
-        if (!emailId) return;
         try {
             setGenerating(true);
-            // Delete existing pending draft so regenerate works
             if (draft?._id) {
-                try { await api.post(`/drafts/${draft._id}/reject`); } catch { /* ignore */ }
+                try { await api.post(`/drafts/${draft._id}/reject`); } catch { /* already gone */ }
                 setDraft(null);
                 setDraftBody('');
             }
@@ -134,12 +205,17 @@ export function EmailDetailModal({ isOpen, onClose, emailId }: EmailDetailModalP
             setDraft(res.data);
             setDraftBody(res.data.draft_body || '');
         } catch (err) {
-            console.error("Failed to generate draft", err);
-            const detail = (isAxiosError(err) && err.response?.data?.detail) || "Failed to generate draft. Please try again.";
-            alert(detail);
+            toast.error(errorDetail(err, "Couldn't write a draft. Try again in a moment."));
         } finally {
             setGenerating(false);
         }
+    };
+
+    const handleDiscardDraft = async () => {
+        if (!draft) return;
+        try { await api.post(`/drafts/${draft._id}/reject`); } catch { /* ignore */ }
+        setDraft(null);
+        setDraftBody('');
     };
 
     const handleRefine = async (style: string) => {
@@ -150,383 +226,280 @@ export function EmailDetailModal({ isOpen, onClose, emailId }: EmailDetailModalP
             setDraft(res.data);
             setDraftBody(res.data.draft_body || '');
         } catch (err) {
-            console.error(`Refine (${style}) failed`, err);
-            alert(`Failed to ${style} the draft.`);
+            toast.error(errorDetail(err, "Couldn't rewrite the draft."));
         } finally {
             setRefining(null);
         }
     };
 
     const handleReclassify = async (newCategory: string) => {
-        if (!emailId) return;
         try {
-            setReclassifying(true);
             await api.put(`/gmail/emails/${emailId}/category`, { category: newCategory });
-            setEmail((prev) => prev ? { ...prev, category: newCategory } : prev);
+            setEmail((prev) => (prev ? { ...prev, category: newCategory } : prev));
             setShowReclassify(false);
+            toast.success(`Moved to ${humanCategory(newCategory)}`);
         } catch (err) {
-            console.error("Failed to reclassify", err);
-        } finally {
-            setReclassifying(false);
+            toast.error(errorDetail(err, "Couldn't change the category."));
         }
     };
 
-    // Get the summary — check both field names for backward compatibility
-    const summaryText = email?.ai_summary || email?.summary || null;
+    if (loading) {
+        return (
+            <div className="h-full flex items-center justify-center text-muted gap-2" role="status">
+                <Loader2 className="w-4 h-4 animate-spin" /> Opening email…
+            </div>
+        );
+    }
+    if (loadError || !email) {
+        return (
+            <div className="h-full flex flex-col items-center justify-center text-center gap-3 p-8">
+                <p className="text-ink font-medium">This email couldn't be opened.</p>
+                <p className="text-sm text-muted max-w-xs">It may have been deleted or archived. Sync again to refresh your inbox.</p>
+                {onClose && <button className="btn" onClick={onClose}>Close</button>}
+            </div>
+        );
+    }
 
-    // Hide "Draft a Reply" ONLY for spam and promotional categories.
-    const NO_DRAFT_CATEGORIES = ['spam', 'promotional', 'newsletter'];
-    const emailCategory = (email?.category || '').toLowerCase().trim();
-    const showDraftButton = !NO_DRAFT_CATEGORIES.includes(emailCategory);
-
-    // ── Contextual Action Button config ────────────────────────────────────
-    const ACTION_CONFIG: Record<string, { label: string; icon: React.ElementType; color: string; bg: string; border: string }> = {
-        'ACTION REQUIRED': { label: 'Action Required', icon: ClipboardCheck, color: 'text-rose-300', bg: 'bg-rose-500/10', border: 'border-rose-500/30' },
-        'REVIEW ONLY':     { label: 'Review Only',     icon: FileCheck,       color: 'text-blue-300',  bg: 'bg-blue-500/10',  border: 'border-blue-500/30'  },
-        'LOW RELEVANCE':   { label: 'Low Relevance',   icon: Bell,            color: 'text-slate-400', bg: 'bg-slate-500/10', border: 'border-slate-500/30' },
-        'AUTO-ARCHIVE':    { label: 'Auto-Archive',    icon: Archive,         color: 'text-purple-400', bg: 'bg-purple-500/10', border: 'border-purple-500/30' },
-    };
-    const CATEGORY_ACTIONS: Record<string, { label: string; icon: React.ElementType; color: string }> = {
-        'contract':           { label: 'Sign Contract',      icon: FileSignature, color: 'text-amber-300'  },
-        'invoice_payment':    { label: 'Verify Payment',     icon: Banknote,      color: 'text-emerald-300' },
-        'brand_deal':         { label: 'Verify Payment',     icon: Banknote,      color: 'text-emerald-300' },
-        'payment':            { label: 'Verify Payment',     icon: Banknote,      color: 'text-emerald-300' },
-        'case_update':        { label: 'Review Deadline',    icon: Calendar,      color: 'text-rose-300'   },
-        'court_notice':       { label: 'Review Deadline',    icon: Calendar,      color: 'text-rose-300'   },
-        'exam_notice':        { label: 'Review Deadline',    icon: Calendar,      color: 'text-amber-300'  },
-        'deadline_reminder':  { label: 'Review Deadline',    icon: Calendar,      color: 'text-amber-300'  },
-        'work_order':         { label: 'Flag Urgent',        icon: AlertTriangle, color: 'text-red-400'    },
-        'compliance_safety':  { label: 'Flag Urgent',        icon: AlertTriangle, color: 'text-red-400'    },
-        'lab_results':        { label: 'Review Urgent',      icon: ClipboardCheck,color: 'text-rose-300'   },
-        'escrow_legal':       { label: 'Flag Closing',       icon: FileCheck,     color: 'text-rose-400'   },
-        'investor_communication': { label: 'Reply Required', icon: CornerUpLeft,  color: 'text-blue-300'   },
-        'grant_application':  { label: 'Review Deadline',    icon: Calendar,      color: 'text-amber-300'  },
-    };
-    const suggestedActionRaw: string = (email?.suggested_action || 'REVIEW ONLY').toUpperCase();
-    const actionCfg = ACTION_CONFIG[suggestedActionRaw] || ACTION_CONFIG['REVIEW ONLY'];
-    const ActionIcon = actionCfg.icon;
-    const catAction = CATEGORY_ACTIONS[emailCategory] || null;
+    const summaryText = email.ai_summary || email.summary;
+    const category = (email.category || '').toLowerCase().trim();
+    const risks = (email.risk_flags || []).map(riskText);
+    const actions = email.action_items || [];
+    const senderLabel = email.sender_name || email.sender_email || 'Unknown sender';
+    const actionCopy = ACTION_COPY[(email.suggested_action || '').toUpperCase()];
+    const priority = email.priority_score ?? 50;
 
     return (
-        <AnimatePresence>
-            {isOpen && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-black/60">
-
-                    {/* Background click to close */}
-                    <div className="absolute inset-0" onClick={onClose} />
-
-                    {/* Modal Container */}
-                    <motion.div
-                        initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                        transition={{ type: "spring", damping: 25, stiffness: 300 }}
-                        className="relative w-full max-w-4xl h-[85vh] flex flex-col glass-panel overflow-hidden shadow-[0_0_50px_rgba(177,158,239,0.15)] bg-nexus-bg"
-                    >
-                        {loading || !email ? (
-                            <div className="flex-1 flex flex-col items-center justify-center text-nexus-textMuted">
-                                <Loader2 className="w-8 h-8 animate-spin text-nexus-primary mb-4" />
-                                <p>Loading Intelligence Data...</p>
-                            </div>
-                        ) : (
-                            <>
-                                {/* Header */}
-                                <div className="flex items-start justify-between p-6 border-b border-nexus-border bg-white/5">
-                                    <div className="flex gap-4">
-                                        <div className="w-12 h-12 rounded-full bg-gradient-to-tr from-nexus-primary to-blue-500 flex items-center justify-center shadow-lg text-lg font-bold text-white uppercase">
-                                            {email.sender_name?.charAt(0) || email.sender_email?.charAt(0) || 'U'}
-                                        </div>
-                                        <div>
-                                            <h2 className="text-xl font-semibold text-nexus-text">{email.subject || "No Subject"}</h2>
-                                            <p className="text-nexus-textMuted text-sm flex items-center gap-2 mt-1">
-                                                <User className="w-4 h-4" /> {email.sender_name || email.sender_email || 'Unknown'}
-                                                <span className="opacity-50">•</span>
-                                                <span className="opacity-70 font-mono text-xs">{new Date(email.received_at).toLocaleString()}</span>
-                                                {threadMessages.length > 1 && (
-                                                    <>
-                                                        <span className="opacity-50">•</span>
-                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-nexus-primary/15 text-nexus-primary font-mono">
-                                                            {threadMessages.length} in thread
-                                                        </span>
-                                                    </>
-                                                )}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <button className="glass-button !py-2 !px-3 !rounded-lg text-nexus-textMuted hover:text-nexus-text">
-                                            <Archive className="w-4 h-4" />
-                                        </button>
-                                        <button onClick={onClose} className="glass-button !py-2 !px-3 !rounded-lg text-nexus-textMuted hover:text-nexus-text border-red-500/20 hover:bg-red-500/10 hover:text-red-400">
-                                            <X className="w-4 h-4" />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Scrollable Body */}
-                                <div className="flex-1 overflow-y-auto custom-scrollbar p-6 flex flex-col lg:flex-row gap-6">
-
-                                    {/* Left Column: Email Content */}
-                                    <div className="flex-1 flex flex-col gap-6">
-                                        <div className="prose prose-invert max-w-none text-nexus-textMuted leading-relaxed whitespace-pre-wrap font-sans text-sm">
-                                            {email.body_text || email.snippet || "No textual content extracted."}
-                                        </div>
-
-                                        {/* Thread / Conversation History */}
-                                        {threadMessages.length > 1 && (
-                                            <>
-                                                <div className="h-px bg-nexus-border w-full"></div>
-                                                <button
-                                                    onClick={() => setShowThread(!showThread)}
-                                                    className="flex items-center gap-2 text-xs text-nexus-primary hover:text-nexus-primary/80 transition-colors font-mono uppercase tracking-wider"
-                                                >
-                                                    <MessageSquare className="w-3.5 h-3.5" />
-                                                    {showThread ? 'Hide' : 'Show'} Conversation ({threadMessages.length} messages)
-                                                </button>
-                                                {showThread && (
-                                                    <div className="flex flex-col gap-3">
-                                                        {threadMessages.map((msg, idx) => (
-                                                            <div
-                                                                key={idx}
-                                                                className={`glass-panel p-3 border text-sm ${
-                                                                    msg.gmail_id === email.gmail_id
-                                                                        ? 'border-nexus-primary/30 bg-nexus-primary/5'
-                                                                        : 'border-white/5 bg-white/[0.02]'
-                                                                }`}
-                                                            >
-                                                                <div className="flex items-center gap-2 mb-2 text-xs text-nexus-textMuted">
-                                                                    <span className="font-semibold text-nexus-text">
-                                                                        {msg.sender_name || msg.sender_email}
-                                                                    </span>
-                                                                    <span className="opacity-50">•</span>
-                                                                    <span className="font-mono opacity-70">
-                                                                        {msg.received_at ? new Date(msg.received_at).toLocaleString() : ''}
-                                                                    </span>
-                                                                    {msg.gmail_id === email.gmail_id && (
-                                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-nexus-primary/20 text-nexus-primary uppercase tracking-wider">
-                                                                            Current
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                                <p className="text-nexus-textMuted whitespace-pre-wrap leading-relaxed">
-                                                                    {msg.body_text || msg.snippet || ''}
-                                                                </p>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </>
-                                        )}
-                                    </div>
-
-                                    {/* Right Column: AI Intelligence Sidebar */}
-                                    <div className="w-full lg:w-80 flex flex-col gap-4">
-
-                                        {/* Contextual Action Banner */}
-                                        <div className={`flex items-center justify-between px-3 py-2 rounded-lg border ${actionCfg.bg} ${actionCfg.border}`}>
-                                            <div className="flex items-center gap-2">
-                                                <ActionIcon className={`w-3.5 h-3.5 ${actionCfg.color}`} />
-                                                <span className={`text-xs font-semibold uppercase tracking-wider ${actionCfg.color}`}>
-                                                    {actionCfg.label}
-                                                </span>
-                                            </div>
-                                            {catAction && (
-                                                <span className={`text-[10px] px-2 py-0.5 rounded-full bg-white/10 border border-white/10 font-medium flex items-center gap-1 ${catAction.color}`}>
-                                                    <catAction.icon className="w-3 h-3" />
-                                                    {catAction.label}
-                                                </span>
-                                            )}
-                                        </div>
-
-                                        {/* AI Summary Card */}
-                                        <div className="glass-panel p-4 bg-nexus-primary/5 border border-nexus-primary/20">
-                                            <h4 className="text-xs font-mono font-bold text-nexus-primary uppercase tracking-wider mb-3 flex items-center gap-2">
-                                                <span className="w-2 h-2 rounded-full bg-nexus-primary animate-pulse"></span>
-                                                AI Summary
-                                            </h4>
-                                            <p className="text-sm text-nexus-text flex-1 font-medium leading-relaxed">
-                                                {summaryText || "Summary will be generated when the email is processed."}
-                                            </p>
-                                            <div className="mt-4 flex items-center gap-2">
-                                                <span className={`text-[10px] px-2 py-1 rounded uppercase tracking-wider font-semibold ${email.priority_score >= 80 ? 'bg-nexus-primary/20 text-nexus-primary' :
-                                                    email.priority_score >= 50 ? 'bg-blue-500/20 text-blue-400' : 'bg-white/10 text-white/70'
-                                                    }`}>
-                                                    Priority: {email.priority_score}/100
-                                                </span>
-                                                {email.category && (
-                                                    <span className="text-[10px] px-2 py-1 rounded bg-white/10 text-nexus-textMuted uppercase tracking-wider font-semibold">
-                                                        {email.category}
-                                                    </span>
-                                                )}
-                                                <button
-                                                    onClick={() => setShowReclassify(!showReclassify)}
-                                                    className="text-[10px] px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-nexus-textMuted hover:text-nexus-text transition-colors flex items-center gap-1 border border-white/10"
-                                                    title="Wrong category? Reclassify this email"
-                                                >
-                                                    <RefreshCw className="w-3 h-3" /> Not {email.category}?
-                                                </button>
-                                            </div>
-
-                                            {/* Reclassify dropdown */}
-                                            {showReclassify && (
-                                                <div className="mt-3 flex flex-wrap gap-1.5">
-                                                    {['important', 'requires_response', 'meeting_invitation', 'newsletter', 'promotional', 'social', 'transactional', 'spam']
-                                                        .filter(c => c !== email.category)
-                                                        .map(cat => (
-                                                            <button
-                                                                key={cat}
-                                                                disabled={reclassifying}
-                                                                onClick={() => handleReclassify(cat)}
-                                                                className="text-[10px] px-2 py-1 rounded bg-white/5 hover:bg-nexus-primary/20 hover:text-nexus-primary text-nexus-textMuted border border-white/10 hover:border-nexus-primary/30 transition-colors capitalize"
-                                                            >
-                                                                {cat.replace('_', ' ')}
-                                                            </button>
-                                                        ))
-                                                    }
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        {/* Security & Safety Alerts */}
-                                        {email.risk_flags && email.risk_flags.length > 0 && (
-                                            <div className="glass-panel p-4 bg-red-500/10 border border-red-500/30 shadow-[0_0_15px_rgba(239,68,68,0.1)]">
-                                                <h4 className="text-xs font-mono font-bold text-red-400 uppercase tracking-wider mb-2 flex items-center gap-2">
-                                                    <ShieldAlert className="w-4 h-4" />
-                                                    Security & Risk Warning
-                                                </h4>
-                                                <ul className="flex flex-col gap-2">
-                                                    {email.risk_flags.map((risk, i) => (
-                                                        <li key={i} className="text-xs text-red-200/90 flex items-start gap-2 leading-relaxed">
-                                                            <span className="w-1.5 h-1.5 rounded-full bg-red-400 mt-1.5 shrink-0"></span>
-                                                            {typeof risk === 'string' ? risk : risk.description || Object.values(risk)[0]}
-                                                        </li>
-                                                    ))}
-                                                </ul>
-                                            </div>
-                                        )}
-
-                                        {/* Action Items Card */}
-                                        {email.action_items && email.action_items.length > 0 && (
-                                            <div className="glass-panel p-4 outline outline-amber-500/20 shadow-[0_0_15px_rgba(245,166,35,0.05)]">
-                                                <h4 className="text-xs font-mono font-bold text-amber-400 uppercase tracking-wider mb-3">
-                                                    Identified Actions ({email.action_items.length})
-                                                </h4>
-                                                <div className="flex flex-col gap-2">
-                                                    {email.action_items.map((action, idx) => {
-                                                        // Support both flat strings and object format
-                                                        const taskText = typeof action === 'string' ? action : action.task || action.action || '';
-                                                        const dueDate = typeof action === 'object' ? action.due_date || action.deadline : null;
-                                                        const assignee = typeof action === 'object' ? action.assignee : null;
-                                                        return (
-                                                            <div key={idx} className="flex items-start gap-3 bg-white/5 p-3 rounded-lg border border-white/5">
-                                                                <input type="checkbox" className="mt-1 accent-amber-500 rounded cursor-pointer" />
-                                                                <div>
-                                                                    <p className="text-sm text-nexus-text">{taskText}</p>
-                                                                    {(dueDate || assignee) && (
-                                                                        <p className="text-xs text-amber-400 mt-1 flex items-center gap-1">
-                                                                            <Calendar className="w-3 h-3" />
-                                                                            {dueDate ? `Due: ${dueDate}` : ""} {assignee ? `| Assigned: ${assignee}` : ""}
-                                                                        </p>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                </div>
-
-                                {/* Footer: Draft & Compose Area — hidden for donotreply, otps, promotions, meetings */}
-                                {!showDraftButton ? null : !draft ? (
-                                    <div className="p-4 border-t border-nexus-border bg-white/5 flex justify-center items-center">
-                                        <button
-                                            onClick={handleGenerateDraft}
-                                            disabled={generating}
-                                            className={`glass-button flex items-center gap-2 px-6 py-3 ${generating ? 'opacity-50' : 'hover:bg-nexus-primary/20 hover:text-nexus-primary hover:border-nexus-primary/50'}`}
-                                        >
-                                            {generating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Brain className="w-5 h-5" />}
-                                            <span className="font-semibold">
-                                                {generating ? 'Generating Contextual Reply...' : 'Draft a Reply'}
-                                            </span>
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <div className="p-4 border-t border-nexus-border bg-white/5">
-                                        <div className="glass-panel p-4 border border-nexus-primary/30 shadow-[0_0_20px_rgba(177,158,239,0.1)] focus-within:border-nexus-primary transition-all">
-                                            <h4 className="text-xs font-mono font-bold text-nexus-primary uppercase tracking-wider mb-3 flex items-center gap-2">
-                                                <CornerUpLeft className="w-3 h-3" /> AI Generated Draft
-                                            </h4>
-                                            <textarea
-                                                className="w-full bg-transparent border-none outline-none text-nexus-text resize-none text-sm placeholder:text-nexus-textMuted custom-scrollbar"
-                                                rows={4}
-                                                value={draftBody}
-                                                onChange={(e) => setDraftBody(e.target.value)}
-                                            ></textarea>
-                                            <div className="flex justify-between items-center mt-3 flex-wrap gap-4">
-                                                <div className="flex gap-2">
-                                                    <button
-                                                        onClick={() => handleRefine('polish')}
-                                                        disabled={!!refining}
-                                                        className={`text-xs px-2.5 py-1.5 rounded bg-white/5 border border-white/10 hover:bg-nexus-primary/20 hover:border-nexus-primary/30 text-white/70 hover:text-nexus-primary transition-colors flex items-center gap-1.5 ${refining === 'polish' ? 'opacity-50' : ''}`}
-                                                    >
-                                                        {refining === 'polish' ? <Loader2 className="w-3 h-3 animate-spin" /> : <>✨</>} Polish
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleRefine('formal')}
-                                                        disabled={!!refining}
-                                                        className={`text-xs px-2.5 py-1.5 rounded bg-white/5 border border-white/10 hover:bg-nexus-primary/20 hover:border-nexus-primary/30 text-white/70 hover:text-nexus-primary transition-colors flex items-center gap-1.5 ${refining === 'formal' ? 'opacity-50' : ''}`}
-                                                    >
-                                                        {refining === 'formal' ? <Loader2 className="w-3 h-3 animate-spin" /> : <>👔</>} Formal
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleRefine('shorter')}
-                                                        disabled={!!refining}
-                                                        className={`text-xs px-2.5 py-1.5 rounded bg-white/5 border border-white/10 hover:bg-nexus-primary/20 hover:border-nexus-primary/30 text-white/70 hover:text-nexus-primary transition-colors flex items-center gap-1.5 ${refining === 'shorter' ? 'opacity-50' : ''}`}
-                                                    >
-                                                        {refining === 'shorter' ? <Loader2 className="w-3 h-3 animate-spin" /> : <>📝</>} Shorter
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleRefine('casual')}
-                                                        disabled={!!refining}
-                                                        className={`text-xs px-2.5 py-1.5 rounded bg-white/5 border border-white/10 hover:bg-nexus-primary/20 hover:border-nexus-primary/30 text-white/70 hover:text-nexus-primary transition-colors flex items-center gap-1.5 ${refining === 'casual' ? 'opacity-50' : ''}`}
-                                                    >
-                                                        {refining === 'casual' ? <Loader2 className="w-3 h-3 animate-spin" /> : <>💬</>} Casual
-                                                    </button>
-                                                    <button
-                                                        onClick={handleGenerateDraft}
-                                                        disabled={generating}
-                                                        className={`text-xs px-2.5 py-1.5 rounded bg-white/5 border border-white/10 hover:bg-red-500/20 hover:border-red-500/30 text-white/70 hover:text-red-400 transition-colors flex items-center gap-1.5`}
-                                                        title="Regenerate from scratch"
-                                                    >
-                                                        {generating ? <Loader2 className="w-3 h-3 animate-spin" /> : <>🔄</>} Regenerate
-                                                    </button>
-                                                </div>
-                                                <div className="flex items-center gap-4">
-                                                    <span className="text-xs text-nexus-textMuted flex items-center gap-2" title="AI Confidence matching your writing style">
-                                                        <span className={`w-2 h-2 rounded-full ${draft.ai_confidence >= 0.8 ? 'bg-green-500' : draft.ai_confidence >= 0.5 ? 'bg-amber-500' : 'bg-red-500'}`}></span>
-                                                        {Math.round((draft.ai_confidence || 0) * 100)}% Match
-                                                    </span>
-                                                    <button
-                                                        onClick={handleSendDraft}
-                                                        disabled={sending || !draftBody.trim()}
-                                                        className={`glass-button glass-button-primary !py-2 !px-4 !text-sm flex items-center gap-2 ${sending ? 'opacity-50' : ''}`}
-                                                    >
-                                                        {sending ? <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" /> : <Send className="w-4 h-4 flex-shrink-0" />}
-                                                        {sending ? 'Sending...' : 'Send Reply'}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </>
+        <article className="h-full flex flex-col min-h-0" aria-label={email.subject || 'Email'}>
+            {/* Header */}
+            <header className="px-6 lg:px-8 pt-6 pb-4 border-b border-line">
+                <div className="flex items-start gap-3">
+                    <h2 className="h-display text-[22px] leading-tight font-[650] flex-1 min-w-0 break-words">
+                        {email.subject || '(no subject)'}
+                    </h2>
+                    <div className="flex items-center gap-1 shrink-0">
+                        <button className="btn btn-ghost !px-2.5" onClick={handleArchive} disabled={archiving} title="Archive (e)">
+                            {archiving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Archive className="w-4 h-4" />}
+                            <span className="sr-only sm:not-sr-only">Archive</span>
+                        </button>
+                        {onClose && (
+                            <button className="btn btn-ghost !px-2.5" onClick={onClose} aria-label="Close email">
+                                <X className="w-4 h-4" />
+                            </button>
                         )}
+                    </div>
+                </div>
+                <div className="flex items-center gap-3 mt-3">
+                    <span className="w-9 h-9 rounded-full bg-sunk border border-line flex items-center justify-center text-xs font-semibold text-ink">
+                        {initials(senderLabel)}
+                    </span>
+                    <div className="min-w-0 text-sm">
+                        <p className="text-ink font-medium truncate">
+                            {email.sender_name || email.sender_email}
+                            {email.sender_name && email.sender_email && <span className="text-muted font-normal"> &lt;{email.sender_email}&gt;</span>}
+                        </p>
+                        <p className="text-muted text-xs">
+                            {new Date(email.received_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                        </p>
+                    </div>
+                </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto min-h-0">
+                <div className="px-6 lg:px-8 py-5 flex flex-col gap-5 max-w-[760px]">
+                    {/* What Nexus thinks */}
+                    <section aria-label="Nexus summary" className="rounded-xl bg-sunk/70 border border-line p-4">
+                        <p className="text-[15px] text-ink leading-relaxed">
+                            {summaryText || 'No summary yet. It appears after the next sync processes this email.'}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-xs text-muted">
+                            {actionCopy && <span className={clsx(actionCopy === ACTION_COPY['ACTION REQUIRED'] && 'text-airred font-medium')}>{actionCopy}</span>}
+                            <span>Priority {priority} of 100</span>
+                            <span className="relative">
+                                <button
+                                    className="inline-flex items-center gap-1 hover:text-ink underline decoration-dotted underline-offset-4"
+                                    onClick={() => setShowReclassify((s) => !s)}
+                                    aria-expanded={showReclassify}
+                                >
+                                    {humanCategory(email.category)} <ChevronDown className="w-3 h-3" />
+                                </button>
+                            </span>
+                        </div>
+                        {showReclassify && (
+                            <div className="mt-3 pt-3 border-t border-line">
+                                <p className="text-xs text-muted mb-2">Wrong category? Move it to:</p>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {BASE_CATEGORIES.filter((c) => c !== category).map((cat) => (
+                                        <button key={cat} className="chip" onClick={() => handleReclassify(cat)}>
+                                            {humanCategory(cat)}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </section>
+
+                    {risks.length > 0 && (
+                        <section className="rounded-xl border border-airred/40 bg-airred/[0.06] p-4" aria-label="Risk warning">
+                            <p className="flex items-center gap-2 text-sm font-semibold text-airred">
+                                <ShieldAlert className="w-4 h-4" /> Be careful with this email
+                            </p>
+                            <ul className="mt-2 space-y-1 text-sm text-ink list-disc pl-5">
+                                {risks.map((r, i) => <li key={i}>{r}</li>)}
+                            </ul>
+                        </section>
+                    )}
+
+                    {actions.length > 0 && (
+                        <section aria-label="Tasks from this email">
+                            <h3 className="text-sm font-semibold text-ink mb-2">Tasks from this email</h3>
+                            <ul className="space-y-1.5">
+                                {actions.map((action, idx) => {
+                                    const text = typeof action === 'string' ? action : action.task || action.action || '';
+                                    const due = typeof action === 'object' ? action.due_date || action.deadline : null;
+                                    const taskId = `${emailId}_${idx}`;
+                                    const done = ['done', 'resolved'].includes(taskStatuses[taskId] || '');
+                                    return (
+                                        <li key={idx}>
+                                            <label className="flex items-start gap-3 cursor-pointer rounded-lg px-3 py-2 hover:bg-sunk">
+                                                <input
+                                                    type="checkbox"
+                                                    className="mt-1 accent-[rgb(var(--air-blue))]"
+                                                    checked={done}
+                                                    onChange={() => onToggleTask?.(taskId, !done)}
+                                                />
+                                                <span className={clsx('text-sm', done ? 'line-through text-muted' : 'text-ink')}>
+                                                    {text}
+                                                    {due && <span className="block text-xs text-muted mt-0.5">Due {due}</span>}
+                                                </span>
+                                            </label>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </section>
+                    )}
+
+                    {/* The letter itself: always on paper, whatever the theme */}
+                    <section aria-label="Email body">
+                        {body && body.blocked > 0 && !showImages && (
+                            <button className="mb-2 inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink" onClick={() => setShowImages(true)}>
+                                <ImageOff className="w-3.5 h-3.5" /> {body.blocked} remote image{body.blocked === 1 ? '' : 's'} blocked to stop tracking. Show them
+                            </button>
+                        )}
+                        <div className="rounded-xl bg-[#ffffff] dark:bg-[#f4f6fb] text-[#1b2340] border border-line px-5 py-4 text-[15px] leading-relaxed shadow-glass">
+                            {body ? (
+                                <div className="mail-html !text-[#1b2340]" dangerouslySetInnerHTML={{ __html: body.html }} />
+                            ) : (
+                                <div className="whitespace-pre-wrap">{email.body_text || email.snippet || 'This email has no text content.'}</div>
+                            )}
+                        </div>
+                    </section>
+
+                    {threadMessages.length > 1 && (
+                        <section>
+                            <button
+                                onClick={() => setShowThread((s) => !s)}
+                                aria-expanded={showThread}
+                                className="inline-flex items-center gap-2 text-sm text-airblue hover:underline"
+                            >
+                                <MessageSquare className="w-4 h-4" />
+                                {showThread ? 'Hide' : 'Show'} the other {threadMessages.length - 1} message{threadMessages.length > 2 ? 's' : ''} in this conversation
+                            </button>
+                            {showThread && (
+                                <ol className="mt-3 space-y-3 border-l-2 border-line pl-4">
+                                    {threadMessages.filter((m) => m.gmail_id !== email.gmail_id).map((msg, idx) => (
+                                        <li key={msg._id || idx} className="text-sm">
+                                            <p className="text-xs text-muted mb-1">
+                                                <span className="text-ink font-medium">{msg.sender_name || msg.sender_email}</span>
+                                                {msg.received_at && <> wrote on {new Date(msg.received_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</>}
+                                            </p>
+                                            <p className="text-ink/85 whitespace-pre-wrap leading-relaxed line-clamp-[12]">{msg.body_text || msg.snippet}</p>
+                                        </li>
+                                    ))}
+                                </ol>
+                            )}
+                        </section>
+                    )}
+                </div>
+            </div>
+
+            {/* Reply */}
+            {!NO_DRAFT_CATEGORIES.has(category) && (
+                <footer className="border-t border-line bg-surface px-6 lg:px-8 py-4">
+                    {!draft ? (
+                        <button onClick={handleGenerateDraft} disabled={generating} className="btn btn-primary">
+                            {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <PenLine className="w-4 h-4" />}
+                            {generating ? 'Writing a reply in your voice…' : 'Draft a reply'}
+                        </button>
+                    ) : (
+                        <div className="max-w-[760px]">
+                            <label htmlFor="reply-body" className="flex items-center justify-between text-xs text-muted mb-1.5">
+                                <span>Reply to {email.sender_name || email.sender_email}. Nothing is sent until you press Send.</span>
+                                <span className="tabular-nums">{Math.round((draft.ai_confidence || 0) * 100)}% match to your style</span>
+                            </label>
+                            <textarea
+                                id="reply-body"
+                                className="field min-h-[120px] resize-y leading-relaxed"
+                                value={draftBody}
+                                onChange={(e) => setDraftBody(e.target.value)}
+                            />
+                            <div className="flex flex-wrap items-center gap-2 mt-2">
+                                {REFINE_STYLES.map((s) => (
+                                    <button key={s.key} className="chip" disabled={!!refining} onClick={() => handleRefine(s.key)}>
+                                        {refining === s.key && <Loader2 className="w-3 h-3 animate-spin" />}
+                                        {s.label}
+                                    </button>
+                                ))}
+                                <button className="chip" disabled={generating} onClick={handleGenerateDraft}>
+                                    {generating ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />} Start over
+                                </button>
+                                <span className="flex-1" />
+                                <button className="btn btn-ghost" onClick={handleDiscardDraft}>Discard</button>
+                                <button className="btn btn-primary" onClick={handleSendDraft} disabled={sending || !draftBody.trim()}>
+                                    {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                                    {sending ? 'Sending…' : 'Send'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </footer>
+            )}
+        </article>
+    );
+}
+
+interface EmailDetailModalProps extends Omit<EmailDetailProps, 'emailId' | 'onClose'> {
+    isOpen: boolean;
+    onClose: () => void;
+    emailId: string;
+}
+
+/** Full-screen sheet for small screens; the reading pane replaces it on desktop. */
+export function EmailDetailModal({ isOpen, onClose, emailId, ...rest }: EmailDetailModalProps) {
+    useKeyboardShortcut({ key: 'Escape' }, () => { if (isOpen) onClose(); });
+    // Move focus into the sheet when it opens. Without this, keyboard and
+    // screen-reader users stayed on the list behind the modal.
+    const panelRef = useRef<HTMLDivElement>(null);
+    useEffect(() => { if (isOpen && emailId) panelRef.current?.focus(); }, [isOpen, emailId]);
+    return (
+        <AnimatePresence>
+            {isOpen && emailId && (
+                <div className="fixed inset-0 z-[100] flex items-stretch sm:items-center justify-center sm:p-6 bg-ink/40" role="dialog" aria-modal="true">
+                    <div className="absolute inset-0" onClick={onClose} />
+                    <motion.div
+                        ref={panelRef}
+                        tabIndex={-1}
+                        initial={{ opacity: 0, y: 24 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 24 }}
+                        transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+                        className="relative w-full max-w-3xl sm:h-[88vh] bg-paper sm:rounded-2xl overflow-hidden shadow-lift border border-line focus:outline-none"
+                    >
+                        <EmailDetail emailId={emailId} onClose={onClose} {...rest} />
                     </motion.div>
                 </div>
             )}
         </AnimatePresence>
     );
 }
+

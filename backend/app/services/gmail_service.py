@@ -9,7 +9,6 @@ from email.utils import parsedate_to_datetime
 from bson import ObjectId
 
 from googleapiclient.discovery import build
-from google.oauth2.credentials import Credentials
 
 from app.core.database import get_database
 from app.core.config import get_settings
@@ -39,7 +38,7 @@ class GmailService:
         from app.core.redis_client import redis_lock
         
         # Acquire distributed lock so concurrent webhooks don't duplicate records
-        async with redis_lock(f"sync:{user_id}", timeout=60):
+        async with redis_lock(f"sync:{user_id}", timeout=600):
             credentials = await self.auth_service.get_user_credentials(user_id)
             if not credentials:
                 raise ValueError("No Google credentials found for user")
@@ -190,13 +189,25 @@ class GmailService:
             from_history_id=last_history_id,
         )
 
+        history_records: list[dict] = []
+        new_history_id = last_history_id
         try:
-            # Fetch all changes since our last known historyId
-            history_result = service.users().history().list(
-                userId="me",
-                startHistoryId=last_history_id,
-                historyTypes=["messageAdded"],
-            ).execute()
+            # Fetch ALL changes since our last known historyId. history.list is
+            # paginated; reading only the first page silently dropped mail when
+            # more than ~100 changes piled up between syncs.
+            page_token = None
+            while True:
+                history_result = service.users().history().list(
+                    userId="me",
+                    startHistoryId=last_history_id,
+                    historyTypes=["messageAdded"],
+                    pageToken=page_token,
+                ).execute()
+                history_records.extend(history_result.get("history", []))
+                new_history_id = history_result.get("historyId", new_history_id)
+                page_token = history_result.get("nextPageToken")
+                if not page_token:
+                    break
         except Exception as e:
             error_str = str(e)
             if "404" in error_str or "invalid" in error_str.lower():
@@ -217,8 +228,6 @@ class GmailService:
                 )
             raise
 
-        new_history_id = history_result.get("historyId", last_history_id)
-        history_records = history_result.get("history", [])
 
         if not history_records:
             # No changes since last sync — just update the cursor
@@ -236,9 +245,10 @@ class GmailService:
         for record in history_records:
             for msg_added in record.get("messagesAdded", []):
                 msg = msg_added.get("message", {})
-                # Only process unread inbox messages
+                # Any new inbox message, read or not. Requiring UNREAD dropped
+                # mail the user had already opened on their phone before sync ran.
                 label_ids = msg.get("labelIds", [])
-                if "INBOX" in label_ids and "UNREAD" in label_ids:
+                if "INBOX" in label_ids and msg.get("id"):
                     new_message_ids.add(msg["id"])
 
         # Batch-check which gmail_ids already exist (single DB query)
@@ -309,7 +319,18 @@ class GmailService:
         if date_str:
             try:
                 received_at = parsedate_to_datetime(date_str)
-            except (ValueError, TypeError):
+                if received_at.tzinfo is None:
+                    received_at = received_at.replace(tzinfo=timezone.utc)
+            except (ValueError, TypeError, IndexError):
+                received_at = None
+        if received_at is None:
+            # Gmail's internalDate (ms since epoch) is always present. Without a
+            # date the email never sorts correctly and the 30-day TTL never purges it.
+            try:
+                received_at = datetime.fromtimestamp(
+                    int(message.get("internalDate", 0)) / 1000, tz=timezone.utc
+                ) if message.get("internalDate") else datetime.now(timezone.utc)
+            except (ValueError, TypeError, OverflowError):
                 received_at = datetime.now(timezone.utc)
 
         return {
@@ -423,9 +444,12 @@ class GmailService:
 
         # Construct the email message
         import email.mime.text
-        message = email.mime.text.MIMEText(body)
+        from email.header import Header
+        message = email.mime.text.MIMEText(body, "plain", "utf-8")
         message["to"] = to_email
-        message["subject"] = f"Re: {subject}" if not subject.startswith("Re:") else subject
+        subject = subject or ""
+        reply_subject = subject if subject.lower().startswith("re:") else f"Re: {subject}"
+        message["subject"] = str(Header(reply_subject, "utf-8"))
 
         if in_reply_to:
             message["In-Reply-To"] = in_reply_to
@@ -458,6 +482,26 @@ class GmailService:
             ).execute()
         except Exception as e:
             logger.warning("Failed to mark as read on Gmail", gmail_id=gmail_id, error=str(e))
+
+    async def archive_on_gmail(self, user_id: str, gmail_id: str) -> bool:
+        """Remove the INBOX label in Gmail. Returns False if Gmail refused (e.g. missing scope)."""
+        try:
+            credentials = await self.auth_service.get_user_credentials(user_id)
+            if not credentials:
+                return False
+            import asyncio
+
+            def _modify():
+                service = build("gmail", "v1", credentials=credentials)
+                service.users().messages().modify(
+                    userId="me", id=gmail_id, body={"removeLabelIds": ["INBOX"]}
+                ).execute()
+
+            await asyncio.to_thread(_modify)
+            return True
+        except Exception as e:
+            logger.warning("Failed to archive on Gmail", gmail_id=gmail_id, error=str(e))
+            return False
 
     async def get_sync_status(self, user_id: str) -> dict:
         """Get the current Gmail sync status for the user."""

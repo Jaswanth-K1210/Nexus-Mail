@@ -6,7 +6,6 @@ auto-archive, and auto-archive+label actions.
 """
 
 from datetime import datetime, timezone
-from collections import defaultdict
 
 from app.core.database import get_database
 from app.services.gmail_service import GmailService

@@ -33,7 +33,7 @@ class ErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={() => this.setState({ hasError: false })}
-              className="px-4 py-2 rounded-lg bg-nexus-primary text-black text-sm font-medium"
+              className="px-4 py-2 rounded-lg bg-nexus-primary text-onaccent text-sm font-medium"
             >
               Try again
             </button>

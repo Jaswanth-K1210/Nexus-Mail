@@ -1,34 +1,23 @@
+import re
 from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List, Dict, Optional
-from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel
 from app.routes.middleware import get_current_user
 from app.core.database import get_database
 from app.services.meeting_service import MeetingService
+from app.services.action_items_service import get_action_items, set_action_status
 import structlog
 
 logger = structlog.get_logger(__name__)
+
+_ACTION_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,200}")
 
 router = APIRouter(prefix="/assistant", tags=["Assistant"])
 meeting_service = MeetingService()
 
 
-def extract_name_from_email(email_address: str) -> str:
-    """Extract a readable name from an email address.
-    e.g. 'john.doe@gmail.com' -> 'John Doe', 'alice_smith@company.com' -> 'Alice Smith'
-    """
-    if not email_address or "@" not in email_address:
-        return email_address or "Unknown"
-    local_part = email_address.split("@")[0]
-    # Replace common separators with spaces
-    name = local_part.replace(".", " ").replace("_", " ").replace("-", " ")
-    # Title case each word
-    return name.title()
-
-
 class UpdateActionStatusRequest(BaseModel):
     action_id: str
-    status: str  # "done", "cancelled", "rescheduled", "resolved"
+    status: str  # "pending", "done", "cancelled", "rescheduled", "resolved"
 
 
 @router.get("/timeline")
@@ -41,54 +30,19 @@ async def get_specialist_timeline(user: dict = Depends(get_current_user)):
     user_id = user["user_id"]
 
     try:
-        # 1. Fetch Google Calendar events (expanded scope)
-        events = await meeting_service.get_upcoming_events(user_id, max_results=30)
+        # 1. Fetch Google Calendar events (expanded scope). A calendar failure
+        # (missing scope, Google down) used to 500 the whole timeline and hide the
+        # email tasks too; degrade to no events instead.
+        try:
+            events = await meeting_service.get_upcoming_events(user_id, max_results=30)
+        except Exception as e:
+            logger.warning("Calendar fetch failed for timeline", user_id=user_id, error=str(e))
+            events = []
 
-        # 2. Get action item statuses for this user
+        # 2. Action items from recent emails (+ statuses)
+        action_items = await get_action_items(user_id)
         status_doc = await db.action_statuses.find_one({"user_id": user_id})
         statuses = status_doc.get("statuses", {}) if status_doc else {}
-
-        # 3. Fetch action items from recent emails
-        fourteen_days_ago = datetime.now(timezone.utc) - timedelta(days=14)
-
-        cursor = db.emails.find({
-            "user_id": user_id,
-            "is_processed": True,
-            "action_items": {"$exists": True, "$not": {"$size": 0}},
-            "received_at": {"$gte": fourteen_days_ago}
-        }).sort("received_at", -1)
-
-        action_items = []
-        async for email in cursor:
-            for idx, item in enumerate(email.get("action_items", [])):
-                action_id = f"{email['_id']}_{idx}"
-
-                if isinstance(item, dict):
-                    action_text = item.get("action") or item.get("task") or str(item)
-                    source_quote = item.get("source_quote", "")
-                    item_type = item.get("type", "other")
-                else:
-                    action_text = str(item)
-                    source_quote = ""
-                    item_type = "other"
-
-                # Build sender display name
-                sender_name = email.get("sender_name", "")
-                if not sender_name or not sender_name.strip():
-                    sender_name = extract_name_from_email(email.get("sender", ""))
-
-                item_status = statuses.get(action_id, "pending")
-
-                action_items.append({
-                    "id": action_id,
-                    "type": item_type,
-                    "text": action_text,
-                    "status": item_status,
-                    "source_sender": sender_name,
-                    "source_subject": email.get("subject", ""),
-                    "received_at": email.get("received_at").isoformat() if hasattr(email.get("received_at"), 'isoformat') else email.get("received_at"),
-                    "source_quote": source_quote
-                })
 
         # 4. Inject local statuses into calendar events
         for event in events:
@@ -110,18 +64,18 @@ async def get_specialist_timeline(user: dict = Depends(get_current_user)):
 
 @router.post("/timeline/resolve")
 async def update_action_status(body: UpdateActionStatusRequest, user: dict = Depends(get_current_user)):
-    """Update the status of an action item (done, cancelled, rescheduled, resolved)."""
-    db = get_database()
+    """Update the status of an action item (pending, done, cancelled, rescheduled, resolved)."""
     user_id = user["user_id"]
 
-    valid_statuses = {"done", "cancelled", "rescheduled", "resolved"}
+    # "pending" lets the UI undo a completed task (it was rejected before).
+    valid_statuses = {"pending", "done", "cancelled", "rescheduled", "resolved"}
     if body.status not in valid_statuses:
-        raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}")
+        raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {sorted(valid_statuses)}")
+    # action_id becomes part of the Mongo field path statuses.{action_id}; "." or "$"
+    # would let a client write arbitrary fields. Validate before touching the DB.
+    if not _ACTION_ID_RE.fullmatch(body.action_id):
+        raise HTTPException(status_code=400, detail="Invalid action_id")
 
-    await db.action_statuses.update_one(
-        {"user_id": user_id},
-        {"$set": {f"statuses.{body.action_id}": body.status}},
-        upsert=True
-    )
+    await set_action_status(user_id, body.action_id, body.status)
 
     return {"status": body.status, "action_id": body.action_id}

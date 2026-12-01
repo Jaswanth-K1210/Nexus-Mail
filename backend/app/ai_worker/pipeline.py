@@ -25,6 +25,7 @@ from app.ai_worker.tasks.risk_detect import detect_risks
 from app.services.cold_email_service import ColdEmailBlocker
 from app.services.unsubscribe_service import UnsubscribeService
 from app.services.sse_service import push_to_user
+from app.services.widget_push_service import notify_if_important
 from app.services.rules_engine import RulesEngine
 from app.services.priority_service import PriorityService
 from app.services.gmail_service import GmailService
@@ -134,6 +135,7 @@ class ProcessingPipeline:
                                 "type": item.get("type", "other"),
                             }
                             for item in action_out.get("action_items", [])
+                            if isinstance(item, dict)
                         ],
                         "risk_flags": risk_out.get("risk_flags", []),
                         # v4.0: Store agent execution metadata
@@ -145,46 +147,17 @@ class ProcessingPipeline:
                         {"_id": ObjectId(email_id)},
                         {"$set": update_data}
                     )
-
-                    # Evaluate rules (same as legacy)
-                    enriched_doc = {**email_doc, **update_data}
-                    matched_rules = await self.rules_engine.evaluate_all_rules(user_id, enriched_doc)
-                    if matched_rules:
-                        for rule_match in matched_rules:
-                            try:
-                                await self.rules_engine.execute_actions(
-                                    user_id, email_id, rule_match["actions"], enriched_doc
-                                )
-                            except Exception as e:
-                                logger.warning("Rule action failed", error=str(e))
-
-                    # Mark as read on Gmail
-                    gmail_id = email_doc.get("gmail_id")
-                    if gmail_id:
-                        try:
-                            await self.gmail_service.mark_as_read_on_gmail(user_id, gmail_id)
-                        except Exception as e:
-                            logger.warning("Gmail mark-as-read failed", error=str(e))
-
-                    # Push SSE events
-                    await push_to_user(user_id, "email_processed", {
-                        "email_id": email_id,
-                        "category": triage_out.get("category"),
-                        "summary": summary_out.get("summary", "")[:100],
-                        "is_meeting": triage_out.get("is_meeting_invitation", False),
-                        "rules_matched": len(matched_rules) if matched_rules else 0,
-                        "execution_mode": "agentic",
-                        "trace_id": orchestrator_results.get("trace_id"),
-                    })
-
-                    if triage_out.get("is_meeting_invitation") and meeting_result:
-                        await push_to_user(user_id, "meeting_alert", {
-                            "email_id": email_id,
-                            "sender_name": email_doc.get("sender_name", ""),
-                            "sender_email": email_doc.get("sender_email", ""),
-                            "availability": meeting_result.get("availability", "free"),
-                            "proposed_time": str(meeting_result.get("proposed_datetime", "")),
-                        })
+                    # From here on the email is persisted. Anything that fails
+                    # below must NOT fall through to the legacy pipeline, or the
+                    # email gets re-run through every LLM task a second time.
+                    try:
+                        notify_if_important(user_id, update_data.get("priority_score"))
+                        await self._post_process_agentic(
+                            user_id, email_id, email_doc, update_data,
+                            triage_out, summary_out, meeting_result, orchestrator_results,
+                        )
+                    except Exception as e:
+                        logger.warning("Post-processing step failed (non-fatal)", email_id=email_id, error=str(e))
 
                     orchestrator_results["status"] = "processed_agentic"
                     return orchestrator_results
@@ -210,8 +183,8 @@ class ProcessingPipeline:
             # Strips tracking pixels, CSS, HTML noise, and signatures
             # Reduces token consumption by 40-70% on HTML-heavy emails
             body = sanitize_email_body(
-                body_text=email_doc.get("body_text", ""),
-                body_html=email_doc.get("body_html", ""),
+                body_text=email_doc.get("body_text") or "",
+                body_html=email_doc.get("body_html") or "",
             )
 
             results = {"email_id": email_id, "tasks_completed": []}
@@ -366,6 +339,7 @@ class ProcessingPipeline:
                 {"_id": ObjectId(email_id)},
                 {"$set": update_data}
             )
+            notify_if_important(user_id, priority_score)
 
             # ─── Auto-Reply for low-priority emails ───
             enriched_doc = {**email_doc, **update_data}
@@ -400,21 +374,14 @@ class ProcessingPipeline:
                             error=str(e),
                         )
 
-            # ─── Mark as read on Gmail after processing (IBM pattern) ───
-            # This prevents the sync from re-fetching the same email on every cycle.
-            # Gmail query uses "is:unread", so marking read = never re-synced.
-            gmail_id = email_doc.get("gmail_id")
-            if gmail_id:
-                try:
-                    await self.gmail_service.mark_as_read_on_gmail(user_id, gmail_id)
-                except Exception as e:
-                    logger.warning("Gmail mark-as-read failed", gmail_id=gmail_id, error=str(e))
+            # Processing no longer marks mail read in Gmail (see _post_process_agentic).
+            # Re-sync is already deduplicated by gmail_id, so this was never needed.
 
             # ─── Push real-time SSE events ───
             await push_to_user(user_id, "email_processed", {
                 "email_id": email_id,
                 "category": classification.get("category"),
-                "summary": summary.get("summary", "")[:100],
+                "summary": (summary.get("summary") or "")[:100],
                 "is_meeting": is_meeting,
                 "rules_matched": len(matched_rules),
             })
@@ -429,6 +396,44 @@ class ProcessingPipeline:
                 })
 
             return results
+
+    async def _post_process_agentic(
+        self, user_id, email_id, email_doc, update_data,
+        triage_out, summary_out, meeting_result, orchestrator_results,
+    ) -> None:
+        """Rules + real-time events after the agentic path has persisted results."""
+        enriched_doc = {**email_doc, **update_data}
+        matched_rules = await self.rules_engine.evaluate_all_rules(user_id, enriched_doc)
+        for rule_match in matched_rules or []:
+            try:
+                await self.rules_engine.execute_actions(
+                    user_id, email_id, rule_match["actions"], enriched_doc
+                )
+            except Exception as e:
+                logger.warning("Rule action failed", error=str(e))
+
+        # NOTE: processing an email no longer marks it read in Gmail. The AI
+        # reading your mail is not you reading it; mail is marked read only when
+        # the user opens it (GET /gmail/emails/{id}).
+
+        await push_to_user(user_id, "email_processed", {
+            "email_id": email_id,
+            "category": triage_out.get("category"),
+            "summary": (summary_out.get("summary") or "")[:100],
+            "is_meeting": triage_out.get("is_meeting_invitation", False),
+            "rules_matched": len(matched_rules) if matched_rules else 0,
+            "execution_mode": "agentic",
+            "trace_id": orchestrator_results.get("trace_id"),
+        })
+
+        if triage_out.get("is_meeting_invitation") and meeting_result:
+            await push_to_user(user_id, "meeting_alert", {
+                "email_id": email_id,
+                "sender_name": email_doc.get("sender_name", ""),
+                "sender_email": email_doc.get("sender_email", ""),
+                "availability": meeting_result.get("availability", "free"),
+                "proposed_time": str(meeting_result.get("proposed_datetime", "")),
+            })
 
     async def process_unprocessed_emails(self, user_id: str, limit: int = 10) -> dict:
         """

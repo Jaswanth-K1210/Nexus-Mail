@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
 
 const api = axios.create({
     baseURL: import.meta.env.VITE_API_URL || '/api',
@@ -19,10 +19,18 @@ api.interceptors.request.use((config) => {
 
 // Handle 401 responses — try silent refresh, then redirect to login
 let isRefreshing = false;
-let refreshSubscribers: ((token: string) => void)[] = [];
+type Subscriber = { resolve: (token: string) => void; reject: (err: unknown) => void };
+let refreshSubscribers: Subscriber[] = [];
 
 function onRefreshed(token: string) {
-    refreshSubscribers.forEach((cb) => cb(token));
+    refreshSubscribers.forEach((s) => s.resolve(token));
+    refreshSubscribers = [];
+}
+
+// Previously queued requests were simply dropped when the refresh failed, so
+// their promises never settled and spinners ran forever.
+function onRefreshFailed(err: unknown) {
+    refreshSubscribers.forEach((s) => s.reject(err));
     refreshSubscribers = [];
 }
 
@@ -43,10 +51,13 @@ api.interceptors.response.use(
 
             if (isRefreshing) {
                 // Queue this request until refresh completes
-                return new Promise((resolve) => {
-                    refreshSubscribers.push((token: string) => {
-                        originalRequest.headers.Authorization = `Bearer ${token}`;
-                        resolve(api(originalRequest));
+                return new Promise((resolve, reject) => {
+                    refreshSubscribers.push({
+                        resolve: (token: string) => {
+                            originalRequest.headers.Authorization = `Bearer ${token}`;
+                            resolve(api(originalRequest));
+                        },
+                        reject,
                     });
                 });
             }
@@ -73,7 +84,7 @@ api.interceptors.response.use(
                 return api(originalRequest);
             } catch {
                 isRefreshing = false;
-                refreshSubscribers = [];
+                onRefreshFailed(error);
                 localStorage.removeItem('nexus_token');
                 if (window.location.pathname !== '/' && window.location.pathname !== '/login') {
                     window.location.href = '/login';
@@ -90,16 +101,27 @@ api.interceptors.response.use(
  * Sync Gmail, then run the AI pipeline until nothing is left to process.
  * The backend handles 10 emails per /process call, so one call isn't enough.
  * Stops early when a pass makes no progress (e.g. AI provider erroring) so a
- * persistent failure can't loop forever.
+ * persistent failure can't loop forever. A 429 means "slow down", not "your
+ * Google account is broken": stop and let the background worker finish.
  */
-export async function syncAndProcess(maxPasses = 15) {
+export async function syncAndProcess(maxPasses = 15, onProgress?: (processed: number) => void) {
     const opts = { timeout: 180000 };
     await api.post('/gmail/sync', null, opts);
+    let total = 0;
     for (let i = 0; i < maxPasses; i++) {
-        const { data } = await api.post('/gmail/process', null, opts);
-        if (!data?.processed) return { failed: data?.errors > 0 };
+        try {
+            const { data } = await api.post('/gmail/process', null, opts);
+            total += data?.processed ?? 0;
+            onProgress?.(total);
+            if (!data?.processed) return { failed: data?.errors > 0, rateLimited: false, processed: total };
+        } catch (err) {
+            if (isAxiosError(err) && err.response?.status === 429) {
+                return { failed: false, rateLimited: true, processed: total };
+            }
+            throw err;
+        }
     }
-    return { failed: false };
+    return { failed: false, rateLimited: false, processed: total };
 }
 
 export default api;

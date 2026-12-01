@@ -206,12 +206,12 @@ const TERMS: Section[] = [
     },
     {
         id: 'disclaimer', title: 'Disclaimers', body: <>
-            <p className="uppercase text-[0.8rem] tracking-wide">The Service is provided "as is" and "as available", without warranties of any kind, express or implied, including merchantability, fitness for a particular purpose, non-infringement and accuracy of AI output. We do not guarantee that the Service will be uninterrupted, error-free, or that no email will be miscategorised, missed or delayed.</p>
+            <p className="text-[0.8rem] ">The Service is provided "as is" and "as available", without warranties of any kind, express or implied, including merchantability, fitness for a particular purpose, non-infringement and accuracy of AI output. We do not guarantee that the Service will be uninterrupted, error-free, or that no email will be miscategorised, missed or delayed.</p>
         </>
     },
     {
         id: 'liability', title: 'Limitation of liability', body: <>
-            <p className="uppercase text-[0.8rem] tracking-wide">To the maximum extent permitted by law, Nexus Mail will not be liable for any indirect, incidental, special, consequential or punitive damages, or any loss of data, profits, revenue or business opportunity, arising from your use of the Service, including actions taken by AI or automated features you enabled. Our total liability for any claim is limited to the greater of the amount you paid us in the 12 months before the claim or USD 50.</p>
+            <p className="text-[0.8rem] ">To the maximum extent permitted by law, Nexus Mail will not be liable for any indirect, incidental, special, consequential or punitive damages, or any loss of data, profits, revenue or business opportunity, arising from your use of the Service, including actions taken by AI or automated features you enabled. Our total liability for any claim is limited to the greater of the amount you paid us in the 12 months before the claim or USD 50.</p>
             <p>Nothing in these Terms limits liability that cannot be limited by law, or your statutory rights as a consumer.</p>
         </>
     },

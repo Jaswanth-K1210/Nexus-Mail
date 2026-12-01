@@ -3,7 +3,7 @@ Nexus Mail — Auto-Reply Routes
 Endpoints for managing the automatic reply feature.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from app.routes.middleware import get_current_user
 from app.services.auto_reply_service import AutoReplyService

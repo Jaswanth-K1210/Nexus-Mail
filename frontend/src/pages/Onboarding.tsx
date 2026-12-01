@@ -90,11 +90,7 @@ export default function Onboarding() {
                     <div className="grid grid-cols-2 gap-2">
                         {ROLE_OPTIONS.map(r => (
                             <button key={r.key} onClick={() => { setRole(r.label); setRoleKey(r.key); }}
-                                className={`px-4 py-3 rounded-xl text-sm font-medium border transition-all text-left flex items-center gap-2 ${
-                                    roleKey === r.key
-                                        ? 'bg-nexus-primary/20 border-nexus-primary text-nexus-primary shadow-[0_0_15px_rgba(177,158,239,0.2)]'
-                                        : 'border-nexus-border text-nexus-textMuted hover:border-nexus-primary/40 hover:text-nexus-text bg-white/5'
-                                }`}>
+                                className={`px-4 py-3 rounded-xl text-sm font-medium border transition-all text-left flex items-center gap-2 ${ roleKey === r.key ? 'bg-nexus-primary/20 border-nexus-primary text-nexus-primary' : 'border-nexus-border text-nexus-textMuted hover:border-nexus-primary/40 hover:text-nexus-text bg-white/5' }`}>
                                 <span className="text-lg">{r.emoji}</span>
                                 {r.label}
                             </button>
@@ -112,28 +108,20 @@ export default function Onboarding() {
             content: (
                 <div className="space-y-6">
                     <div>
-                        <label className="text-xs text-nexus-textMuted uppercase tracking-wide font-semibold mb-3 block">Industry</label>
+                        <label className="text-xs text-nexus-textMuted font-semibold mb-3 block">Industry</label>
                         <div className="grid grid-cols-2 gap-2">
                             {INDUSTRIES.map(ind => (
                                 <button key={ind} onClick={() => setIndustry(ind)}
-                                    className={`px-3 py-2.5 rounded-xl text-sm font-medium border transition-all text-left ${
-                                        industry === ind
-                                            ? 'bg-blue-500/20 border-blue-400 text-blue-300 shadow-[0_0_12px_rgba(59,130,246,0.15)]'
-                                            : 'border-nexus-border text-nexus-textMuted hover:border-blue-500/40 bg-white/5'
-                                    }`}>{ind}</button>
+                                    className={`px-3 py-2.5 rounded-xl text-sm font-medium border transition-all text-left ${ industry === ind ? 'bg-blue-500/20 border-blue-400 text-blue-700 dark:text-blue-300' : 'border-nexus-border text-nexus-textMuted hover:border-blue-500/40 bg-white/5' }`}>{ind}</button>
                             ))}
                         </div>
                     </div>
                     <div>
-                        <label className="text-xs text-nexus-textMuted uppercase tracking-wide font-semibold mb-3 block">Company Size</label>
+                        <label className="text-xs text-nexus-textMuted font-semibold mb-3 block">Company Size</label>
                         <div className="flex gap-2 flex-wrap">
                             {SIZES.map(size => (
                                 <button key={size} onClick={() => setCompanySize(size)}
-                                    className={`px-3 py-2.5 rounded-xl text-xs font-medium border transition-all ${
-                                        companySize === size
-                                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                                            : 'border-nexus-border text-nexus-textMuted hover:border-emerald-500/40 bg-white/5'
-                                    }`}>{size}</button>
+                                    className={`px-3 py-2.5 rounded-xl text-xs font-medium border transition-all ${ companySize === size ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-300' : 'border-nexus-border text-nexus-textMuted hover:border-emerald-500/40 bg-white/5' }`}>{size}</button>
                             ))}
                         </div>
                     </div>
@@ -151,11 +139,7 @@ export default function Onboarding() {
                     <div className="grid grid-cols-2 gap-2">
                         {SENDERS.map(sender => (
                             <button key={sender} onClick={() => toggleSender(sender)}
-                                className={`px-3 py-2.5 rounded-xl text-sm font-medium border transition-all text-left ${
-                                    importantSenders.includes(sender)
-                                        ? 'bg-purple-500/20 border-purple-400 text-purple-300 shadow-[0_0_12px_rgba(168,85,247,0.15)]'
-                                        : 'border-nexus-border text-nexus-textMuted hover:border-purple-500/40 bg-white/5'
-                                }`}>{sender}</button>
+                                className={`px-3 py-2.5 rounded-xl text-sm font-medium border transition-all text-left ${ importantSenders.includes(sender) ? 'bg-purple-500/20 border-purple-400 text-purple-700 dark:text-purple-300' : 'border-nexus-border text-nexus-textMuted hover:border-purple-500/40 bg-white/5' }`}>{sender}</button>
                         ))}
                     </div>
                     <p className="text-xs text-nexus-textMuted text-center mt-2">
@@ -232,7 +216,7 @@ export default function Onboarding() {
                             </button>
                         ) : (
                             <button onClick={handleSkip}
-                                className="text-xs text-nexus-textMuted hover:text-nexus-text transition-colors underline underline-offset-2 opacity-60 hover:opacity-100">
+                                className="text-xs text-nexus-textMuted hover:text-nexus-text transition-colors underline underline-offset-2">
                                 Skip for now
                             </button>
                         )}
@@ -241,11 +225,7 @@ export default function Onboarding() {
                     <button
                         onClick={isLast ? handleFinish : () => setStep(s => s + 1)}
                         disabled={!current.canProceed || (isLast && saving)}
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                            current.canProceed
-                                ? 'bg-nexus-primary text-white hover:bg-nexus-primary/90 shadow-[0_0_20px_rgba(177,158,239,0.3)]'
-                                : 'bg-white/5 text-nexus-textMuted cursor-not-allowed'
-                        }`}
+                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold transition-all ${ current.canProceed ? 'bg-nexus-primary text-onaccent hover:bg-nexus-primary/90' : 'bg-white/5 text-nexus-textMuted cursor-not-allowed' }`}
                     >
                         {isLast ? (
                             saving
@@ -260,7 +240,7 @@ export default function Onboarding() {
                 {/* Step counter */}
                 <div className="mt-6 flex items-center justify-center gap-2">
                     <Brain className="w-3.5 h-3.5 text-nexus-primary/50" />
-                    <span className="text-[10px] text-nexus-textMuted uppercase tracking-widest">
+                    <span className="text-[10px] text-nexus-textMuted ">
                         Step {step + 1} of {steps.length}
                     </span>
                     <Sparkles className="w-3.5 h-3.5 text-nexus-primary/50" />

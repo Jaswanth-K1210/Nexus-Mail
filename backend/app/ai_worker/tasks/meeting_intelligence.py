@@ -18,6 +18,7 @@ from bson import ObjectId
 from app.ai_worker.ai_provider import ai_provider, TaskType
 from app.core.database import get_database
 from app.core.config import get_settings
+from app.services.widget_push_service import schedule_notify
 
 import structlog
 
@@ -304,6 +305,7 @@ async def process_meeting_invitation(
     }
 
     result = await db.meeting_alerts.insert_one(alert_doc)
+    schedule_notify(user_id)
 
     # Stage 5: Mark email as having a pending alert
     await db.emails.update_one(

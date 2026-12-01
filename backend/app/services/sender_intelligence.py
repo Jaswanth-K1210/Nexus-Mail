@@ -5,7 +5,6 @@ metrics and Inbox Zero's cold outreach detection.
 """
 
 from datetime import datetime, timezone
-from bson import ObjectId
 
 from app.core.database import get_database
 

@@ -34,6 +34,17 @@ async def receive_gmail_notification(request: Request, background_tasks: Backgro
       "subscription": "projects/myproject/subscriptions/mysubscription"
     }
     """
+    import hmac
+    from app.core.config import get_settings
+
+    expected = get_settings().gmail_webhook_token
+    if expected:
+        supplied = request.query_params.get("token", "")
+        if not hmac.compare_digest(supplied, expected):
+            # Unauthenticated callers could otherwise trigger a Gmail sync for any
+            # address they know, burning that user's API quota.
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid token")
+
     try:
         body = await request.json()
         message = body.get("message", {})

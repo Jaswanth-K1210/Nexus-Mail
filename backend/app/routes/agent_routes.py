@@ -9,7 +9,7 @@ Endpoints for:
 - Agent registry info
 """
 
-from fastapi import APIRouter, Depends, Query, HTTPException, status
+from fastapi import APIRouter, Depends, Query, HTTPException
 from typing import Optional
 
 from app.routes.middleware import get_current_user

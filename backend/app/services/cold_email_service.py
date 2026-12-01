@@ -5,7 +5,6 @@ Uses AI to detect and auto-handle cold/spam outreach emails.
 """
 
 from datetime import datetime, timezone
-from bson import ObjectId
 
 from app.core.database import get_database
 from app.ai_worker.ai_provider import ai_provider, TaskType

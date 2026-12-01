@@ -17,11 +17,11 @@ interface AutoReply {
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-    newsletter: 'text-blue-400 bg-blue-500/10',
-    transactional: 'text-emerald-400 bg-emerald-500/10',
-    social: 'text-pink-400 bg-pink-500/10',
-    promotional: 'text-amber-400 bg-amber-500/10',
-    requires_response: 'text-purple-400 bg-purple-500/10',
+    newsletter: 'text-blue-700 dark:text-blue-400 bg-blue-500/10',
+    transactional: 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/10',
+    social: 'text-pink-700 dark:text-pink-400 bg-pink-500/10',
+    promotional: 'text-amber-700 dark:text-amber-400 bg-amber-500/10',
+    requires_response: 'text-purple-700 dark:text-purple-400 bg-purple-500/10',
 };
 
 export function AutoReplyLog() {
@@ -79,7 +79,7 @@ export function AutoReplyLog() {
                     <h3 className="text-lg font-semibold text-nexus-text">Auto-Reply Log</h3>
                 </div>
                 {stats && (
-                    <span className="text-xs font-mono px-2 py-1 rounded-full bg-nexus-primary/15 text-nexus-primary">
+                    <span className="text-xs tabular-nums px-2 py-1 rounded-full bg-nexus-primary/15 text-nexus-primary">
                         {stats.total_auto_replies} sent
                     </span>
                 )}
@@ -89,7 +89,7 @@ export function AutoReplyLog() {
                 <div className="glass-panel p-8 flex flex-col items-center gap-3">
                     <Send className="w-8 h-8 text-nexus-textMuted/40" />
                     <p className="text-sm text-nexus-textMuted">No auto-replies sent yet</p>
-                    <p className="text-xs text-nexus-textMuted/60">
+                    <p className="text-xs text-muted">
                         When enabled, Nexus will automatically reply to low-priority emails that just need a quick acknowledgement.
                     </p>
                 </div>
@@ -98,7 +98,7 @@ export function AutoReplyLog() {
                     {replies.map(reply => {
                         const isExpanded = expandedId === reply.id;
                         const sentDate = reply.sent_at ? new Date(reply.sent_at) : null;
-                        const catColor = CATEGORY_COLORS[reply.category] || 'text-white/50 bg-white/5';
+                        const catColor = CATEGORY_COLORS[reply.category] || 'text-muted bg-white/5';
 
                         return (
                             <div
@@ -115,7 +115,7 @@ export function AutoReplyLog() {
                                             <span className="text-sm font-medium text-nexus-text truncate">
                                                 {reply.sender_name || reply.sender_email.split('@')[0]}
                                             </span>
-                                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium uppercase ${catColor}`}>
+                                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${catColor}`}>
                                                 {reply.category}
                                             </span>
                                         </div>
@@ -128,7 +128,7 @@ export function AutoReplyLog() {
                                         )}
                                     </div>
                                     <div className="flex items-center gap-2 shrink-0">
-                                        <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded font-semibold">
+                                        <span className="text-[10px] text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded font-semibold">
                                             Sent
                                         </span>
                                         {isExpanded
@@ -139,14 +139,14 @@ export function AutoReplyLog() {
                                 </div>
 
                                 {isExpanded && (
-                                    <div className="border-t border-nexus-border/50 p-4 bg-black/20">
-                                        <p className="text-[10px] text-nexus-textMuted uppercase tracking-wide font-medium mb-2">Reply Sent</p>
+                                    <div className="border-t border-nexus-border/50 p-4 bg-sunk">
+                                        <p className="text-[10px] text-nexus-textMuted font-medium mb-2">Reply Sent</p>
                                         <div className="bg-nexus-primary/5 border border-nexus-primary/15 rounded-lg p-3">
                                             <p className="text-sm text-nexus-text leading-relaxed whitespace-pre-wrap">
                                                 {reply.reply_text}
                                             </p>
                                         </div>
-                                        <div className="flex items-center gap-4 mt-3 text-[10px] text-nexus-textMuted/60">
+                                        <div className="flex items-center gap-4 mt-3 text-[10px] text-muted">
                                             <span>To: {reply.sender_email}</span>
                                             <span>Confidence: {Math.round(reply.confidence * 100)}%</span>
                                             <span>Priority: {reply.priority_score}/100</span>

@@ -5,10 +5,9 @@ Concrete tools wrapping existing services for agent use.
 Each tool provides a structured interface with tracing, retries, and metrics.
 """
 
-import time
-from typing import Any, Optional
+from typing import Any
 
-from app.tools.base import BaseTool, ToolResult
+from app.tools.base import BaseTool
 
 import structlog
 

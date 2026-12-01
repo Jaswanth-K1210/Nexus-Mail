@@ -13,6 +13,16 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/gmail", tags=["Gmail"])
+
+
+def _oid(value: str):
+    """Parse a Mongo ObjectId from a path param; a malformed id is a 404, not a 500."""
+    from bson import ObjectId
+    from bson.errors import InvalidId
+    try:
+        return ObjectId(value)
+    except (InvalidId, TypeError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found")
 gmail_service = GmailService()
 pipeline = ProcessingPipeline()
 
@@ -56,7 +66,10 @@ async def sync_gmail(request: Request, user: dict = Depends(get_current_user)):
 
 
 @router.post("/process")
-@limiter.limit("5/minute")
+# The frontend calls /process repeatedly (10 emails per pass) until the queue is
+# empty. At 5/minute the sixth pass got a 429 and the UI told users to reconnect
+# Google. 30/minute leaves room for a full 300-email backfill.
+@limiter.limit("30/minute")
 async def process_emails(request: Request, user: dict = Depends(get_current_user)):
     """
     Process unprocessed emails through the AI pipeline.
@@ -109,7 +122,7 @@ async def reprocess_emails(request: Request, user: dict = Depends(get_current_us
 @router.get("/emails")
 async def list_emails(
     category: str | None = None,
-    limit: int = 50,
+    limit: int = 100,
     skip: int = 0,
     user: dict = Depends(get_current_user),
 ):
@@ -120,7 +133,9 @@ async def list_emails(
     from app.core.database import get_database
     db = get_database()
 
-    query = {"user_id": user["user_id"], "is_processed": True}
+    limit = max(1, min(limit, 200))
+    skip = max(0, skip)
+    query = {"user_id": user["user_id"], "is_processed": True, "archived": {"$ne": True}}
     if category:
         query["category"] = category
 
@@ -151,7 +166,7 @@ async def get_email(email_id: str, user: dict = Depends(get_current_user)):
     db = get_database()
 
     email = await db.emails.find_one({
-        "_id": ObjectId(email_id),
+        "_id": _oid(email_id),
         "user_id": user["user_id"],
     })
 
@@ -182,28 +197,53 @@ async def get_email(email_id: str, user: dict = Depends(get_current_user)):
     return email
 
 
+@router.post("/emails/{email_id}/archive")
+async def archive_email(email_id: str, user: dict = Depends(get_current_user)):
+    """Archive an email: hide it in Nexus and remove the INBOX label in Gmail."""
+    from app.core.database import get_database
+
+    db = get_database()
+    email = await db.emails.find_one(
+        {"_id": _oid(email_id), "user_id": user["user_id"]}, {"gmail_id": 1}
+    )
+    if not email:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found")
+
+    await db.emails.update_one({"_id": email["_id"]}, {"$set": {"archived": True}})
+
+    gmail_archived = False
+    if email.get("gmail_id"):
+        gmail_archived = await gmail_service.archive_on_gmail(user["user_id"], email["gmail_id"])
+
+    return {"status": "archived", "gmail_archived": gmail_archived}
+
+
 @router.put("/emails/{email_id}/category")
 async def update_email_category(email_id: str, body: dict, user: dict = Depends(get_current_user)):
     """Manually reclassify an email's category."""
-    from bson import ObjectId
     from app.core.database import get_database
 
     db = get_database()
 
-    valid_categories = [
+    valid_categories = {
         "important", "requires_response", "meeting_invitation",
         "newsletter", "promotional", "social", "transactional", "spam",
-    ]
-    new_category = body.get("category", "")
+    }
+    # Role-specific categories (e.g. "exam_notice" for students) are valid too;
+    # the UI shows them, so rejecting them made "Not this category?" fail.
+    from app.ai_worker.role_categories import ROLE_DEFINITIONS, get_role_categories
+    for role_key in ROLE_DEFINITIONS:
+        valid_categories.update(get_role_categories(role_key))
+    new_category = (body.get("category") or "").strip()
     if new_category not in valid_categories:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid category. Must be one of: {valid_categories}",
+            detail="Invalid category.",
         )
 
     result = await db.emails.update_one(
-        {"_id": ObjectId(email_id), "user_id": user["user_id"]},
-        {"$set": {"category": new_category}},
+        {"_id": _oid(email_id), "user_id": user["user_id"]},
+        {"$set": {"category": new_category, "category_overridden": True}},
     )
 
     if result.matched_count == 0:

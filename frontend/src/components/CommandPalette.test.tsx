@@ -19,9 +19,9 @@ describe('CommandPalette', () => {
     it('filters commands as you type', async () => {
         render(<CommandPalette onAction={vi.fn()} />);
         openWith('ctrlKey');
-        expect(options()).toHaveLength(5);
+        expect(options()).toHaveLength(8);
         await userEvent.type(screen.getByRole('combobox'), 'sync');
-        expect(options().map((o) => o.textContent)).toEqual([expect.stringContaining('Force Sync Inbox')]);
+        expect(options().map((o) => o.textContent)).toEqual([expect.stringContaining('Sync Gmail now')]);
         await userEvent.clear(screen.getByRole('combobox'));
         await userEvent.type(screen.getByRole('combobox'), 'zzz');
         expect(screen.queryAllByRole('option')).toHaveLength(0);
@@ -31,13 +31,13 @@ describe('CommandPalette', () => {
     it('moves the selection with ArrowDown/ArrowUp, wrapping at the ends', async () => {
         render(<CommandPalette onAction={vi.fn()} />);
         openWith('ctrlKey');
-        expect(selected()?.textContent).toContain('Force Sync Inbox');
+        expect(selected()?.textContent).toContain('Sync Gmail now');
         await userEvent.keyboard('{ArrowDown}');
-        expect(selected()?.textContent).toContain('Compose New Email');
+        expect(selected()?.textContent).toContain('Search mail');
         await userEvent.keyboard('{ArrowUp}{ArrowUp}');
-        expect(selected()?.textContent).toContain('Logout');
+        expect(selected()?.textContent).toContain('Sign out');
         await userEvent.keyboard('{ArrowDown}');
-        expect(selected()?.textContent).toContain('Force Sync Inbox');
+        expect(selected()?.textContent).toContain('Sync Gmail now');
     });
 
     it('runs the selected command on Enter and closes', async () => {
@@ -45,7 +45,7 @@ describe('CommandPalette', () => {
         render(<CommandPalette onAction={onAction} />);
         openWith('metaKey');
         await userEvent.keyboard('{ArrowDown}{Enter}');
-        expect(onAction).toHaveBeenCalledWith('compose');
+        expect(onAction).toHaveBeenCalledWith('search');
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     });
 

@@ -23,4 +23,20 @@ describe('useKeyboardShortcut', () => {
         fireEvent.keyDown(window, { key: 'Escape' });
         expect(cb).not.toHaveBeenCalled();
     });
+
+    it('ignores plain keys while typing in an input, but not Escape', () => {
+        const j = vi.fn();
+        const esc = vi.fn();
+        renderHook(() => useKeyboardShortcut({ key: 'j' }, j));
+        renderHook(() => useKeyboardShortcut({ key: 'Escape' }, esc));
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        fireEvent.keyDown(input, { key: 'j' });
+        fireEvent.keyDown(input, { key: 'Escape' });
+        expect(j).not.toHaveBeenCalled();
+        expect(esc).toHaveBeenCalledTimes(1);
+        fireEvent.keyDown(window, { key: 'j' });
+        expect(j).toHaveBeenCalledTimes(1);
+        input.remove();
+    });
 });

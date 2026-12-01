@@ -4,7 +4,9 @@ import { TrendingUp, BarChart2, Lightbulb } from 'lucide-react';
 import api from '../api';
 import { getRoleLanes } from '../config/roleCategories';
 
-const COLORS = ['#A288E3', '#4ea8de', '#43AA8B', '#F3722C', '#F94144', '#FFBB28', '#0088FE', '#00C49F', '#8ecae6', '#e76f51'];
+// Toast-style tooltip (ink on paper) that follows the theme through CSS variables.
+const TOOLTIP_STYLE = { backgroundColor: 'rgb(var(--ink))', border: 'none', borderRadius: '8px', color: 'rgb(var(--paper))', fontSize: '12px' };
+const COLORS = ['#3B5BDB', '#4ea8de', '#43AA8B', '#F3722C', '#F94144', '#FFBB28', '#0088FE', '#00C49F', '#8ecae6', '#e76f51'];
 
 // Role-specific smart tips
 const ROLE_TIPS: Record<string, string[]> = {
@@ -25,7 +27,7 @@ const ROLE_TIPS: Record<string, string[]> = {
 };
 
 export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
-    const [categories, setCategories] = useState<{ name: string; value: number }[]>([]);
+    const [rawCategories, setRawCategories] = useState<{ category: string; count: number }[]>([]);
     const [volume, setVolume] = useState<{ date: string; count: number }[]>([]);
     const [loading, setLoading] = useState(true);
     const [activeTip, setActiveTip] = useState(0);
@@ -49,10 +51,10 @@ export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
                     api.get('/analytics/categories'),
                     api.get('/analytics/volume?days=14'),
                 ]);
-                setCategories(
+                setRawCategories(
                     catRes.data.data.map((item: { category?: string; count: number }) => ({
-                        name: categoryLabel(item.category || 'uncategorized'),
-                        value: item.count,
+                        category: item.category || 'uncategorized',
+                        count: item.count,
                     })),
                 );
                 setVolume(
@@ -68,9 +70,20 @@ export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
             }
         }
         fetchAnalytics();
-    }, [roleKey]);
+    }, []);
 
-    if (loading) return <div className="p-4 text-gray-400 text-sm">Loading charts...</div>;
+    // Several raw categories can map to one lane (e.g. promotional + newsletter
+    // both show as "Promotions"); merge them so the chart has one slice per label.
+    const categories = (() => {
+        const merged = new Map<string, number>();
+        for (const c of rawCategories) {
+            const name = categoryLabel(c.category);
+            merged.set(name, (merged.get(name) ?? 0) + c.count);
+        }
+        return [...merged.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+    })();
+
+    if (loading) return <div className="p-4 text-muted text-sm">Loading charts...</div>;
 
     return (
         <div className="flex flex-col gap-6 mt-8">
@@ -79,7 +92,7 @@ export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
                 <div className="glass-panel p-4 border border-nexus-primary/20 bg-nexus-primary/5 flex items-start gap-3">
                     <Lightbulb className="w-4 h-4 text-nexus-primary shrink-0 mt-0.5" />
                     <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-nexus-primary uppercase tracking-wide mb-1">Smart Tip for your role</p>
+                        <p className="text-xs font-semibold text-nexus-primary mb-1">Smart Tip for your role</p>
                         <p className="text-sm text-nexus-text leading-relaxed">{tips[activeTip]}</p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -87,6 +100,8 @@ export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
                             <button
                                 key={i}
                                 onClick={() => setActiveTip(i)}
+                                aria-label={`Show tip ${i + 1} of ${tips.length}`}
+                                aria-pressed={i === activeTip}
                                 className={`w-1.5 h-1.5 rounded-full transition-all ${i === activeTip ? 'bg-nexus-primary' : 'bg-white/20 hover:bg-white/40'}`}
                             />
                         ))}
@@ -118,8 +133,8 @@ export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
                                     ))}
                                 </Pie>
                                 <Tooltip
-                                    contentStyle={{ backgroundColor: 'rgba(10,10,20,0.9)', border: '1px solid rgba(177,158,239,0.2)', borderRadius: '8px', color: '#fff', fontSize: '12px' }}
-                                    itemStyle={{ color: '#fff' }}
+                                    contentStyle={TOOLTIP_STYLE}
+                                    itemStyle={{ color: 'rgb(var(--paper))' }}
                                 />
                             </PieChart>
                         </ResponsiveContainer>
@@ -130,7 +145,7 @@ export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
                             <div key={cat.name} className="flex items-center gap-1.5 text-[10px] text-nexus-textMuted">
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
                                 <span className="capitalize">{cat.name}</span>
-                                <span className="font-mono text-nexus-text/60">{cat.value}</span>
+                                <span className="tabular-nums text-nexus-text/60">{cat.value}</span>
                             </div>
                         ))}
                     </div>
@@ -139,19 +154,19 @@ export function AnalyticsDashboard({ roleKey }: { roleKey?: string }) {
                 {/* daily volume */}
                 <div className="glass-panel p-6">
                     <h3 className="text-sm font-semibold mb-4 text-nexus-text flex items-center gap-2">
-                        <TrendingUp className="w-4 h-4 text-blue-400" />
+                        <TrendingUp className="w-4 h-4 text-blue-700 dark:text-blue-400" />
                         Daily Volume (14 Days)
                     </h3>
                     <div className="h-64">
                         <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={volume}>
-                                <XAxis dataKey="date" stroke="#444" tick={{ fill: '#666', fontSize: 10 }} />
-                                <YAxis stroke="#444" tick={{ fill: '#666', fontSize: 10 }} />
+                                <XAxis dataKey="date" tick={{ fontSize: 10 }} className="chart-axis" />
+                                <YAxis tick={{ fontSize: 10 }} className="chart-axis" />
                                 <Tooltip
-                                    cursor={{ fill: 'rgba(177,158,239,0.05)' }}
-                                    contentStyle={{ backgroundColor: 'rgba(10,10,20,0.9)', border: '1px solid rgba(177,158,239,0.2)', borderRadius: '8px', color: '#fff', fontSize: '12px' }}
+                                    cursor={{ fill: 'rgb(var(--air-blue) / 0.08)' }}
+                                    contentStyle={TOOLTIP_STYLE}
                                 />
-                                <Bar dataKey="count" fill="#A288E3" radius={[4, 4, 0, 0]} />
+                                <Bar dataKey="count" fill="#2B48A8" className="chart-accent-bar" radius={[4, 4, 0, 0]} />
                             </BarChart>
                         </ResponsiveContainer>
                     </div>

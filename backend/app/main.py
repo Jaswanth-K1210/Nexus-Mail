@@ -28,6 +28,8 @@ from app.routes.sse_routes import router as sse_router
 from app.routes.tone_routes import router as tone_router
 from app.routes.draft_routes import router as draft_router
 from app.routes.rules_routes import router as rules_router
+from app.routes.widget_routes import router as widget_router
+from app.routes.device_routes import router as device_router
 from app.routes.thread_routes import router as thread_router
 from app.routes.sender_routes import router as sender_router
 from app.routes.webhook_routes import router as webhook_router
@@ -84,7 +86,7 @@ def create_app() -> FastAPI:
         logger.error("Unhandled exception", error=str(exc), path=request.url.path)
         return JSONResponse(
             status_code=500,
-            content={"detail": f"Internal server error: {str(exc)}"},
+            content={"detail": "Internal server error. Please try again."},
         )
 
     # ─── Rate Limiting ───
@@ -109,6 +111,8 @@ def create_app() -> FastAPI:
     app.include_router(assistant_router, prefix="/api")
     app.include_router(auto_reply_router, prefix="/api")
     app.include_router(agent_router, prefix="/api")
+    app.include_router(widget_router, prefix="/api")
+    app.include_router(device_router, prefix="/api")
     app.include_router(ask_router, prefix="/api")
 
     # ─── Health Check ───

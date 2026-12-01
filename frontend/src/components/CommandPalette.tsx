@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Zap, Command, Settings, X, Mail } from 'lucide-react';
+import { Search, RefreshCw, Settings, LogOut, Flag, CornerUpLeft, CheckSquare, SunMoon } from 'lucide-react';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
 
 interface CommandPaletteProps {
@@ -8,11 +8,14 @@ interface CommandPaletteProps {
 }
 
 const COMMANDS = [
-    { id: 'sync', icon: <Zap className="w-4 h-4 text-yellow-400" />, label: 'Force Sync Inbox', shortcut: 'S' },
-    { id: 'compose', icon: <Mail className="w-4 h-4 text-nexus-primary" />, label: 'Compose New Email', shortcut: 'C' },
-    { id: 'search', icon: <Search className="w-4 h-4 text-blue-400" />, label: 'Search Emails...', shortcut: '/' },
-    { id: 'settings', icon: <Settings className="w-4 h-4 text-gray-400" />, label: 'Preferences', shortcut: ',' },
-    { id: 'logout', icon: <X className="w-4 h-4 text-red-400" />, label: 'Logout', shortcut: 'L' }
+    { id: 'sync', icon: <RefreshCw className="w-4 h-4" />, label: 'Sync Gmail now', shortcut: '' },
+    { id: 'search', icon: <Search className="w-4 h-4" />, label: 'Search mail', shortcut: '/' },
+    { id: 'go:priority', icon: <Flag className="w-4 h-4" />, label: 'Go to Priority', shortcut: '' },
+    { id: 'go:replies', icon: <CornerUpLeft className="w-4 h-4" />, label: 'Go to Needs reply', shortcut: '' },
+    { id: 'go:tasks', icon: <CheckSquare className="w-4 h-4" />, label: 'Go to Tasks', shortcut: '' },
+    { id: 'theme', icon: <SunMoon className="w-4 h-4" />, label: 'Switch light / dark theme', shortcut: '' },
+    { id: 'settings', icon: <Settings className="w-4 h-4" />, label: 'Settings', shortcut: '' },
+    { id: 'logout', icon: <LogOut className="w-4 h-4" />, label: 'Sign out', shortcut: '' },
 ];
 
 export function CommandPalette({ onAction }: CommandPaletteProps) {
@@ -90,7 +93,7 @@ export function CommandPalette({ onAction }: CommandPaletteProps) {
     return (
         <AnimatePresence>
             {isOpen && (
-                <div className="fixed inset-0 z-50 flex items-start justify-center pt-32 bg-black/60">
+                <div className="fixed inset-0 z-[120] flex items-start justify-center pt-[15vh] px-4 bg-ink/30">
                     {/* Click outside to close */}
                     <div className="absolute inset-0" onClick={close} />
 
@@ -104,10 +107,10 @@ export function CommandPalette({ onAction }: CommandPaletteProps) {
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         exit={{ opacity: 0, scale: 0.95, y: -20 }}
                         transition={{ duration: 0.15 }}
-                        className="relative w-full max-w-xl bg-nexus-card border border-white/10 rounded-xl shadow-[0_0_50px_rgba(177,158,239,0.15)] overflow-hidden flex flex-col"
+                        className="relative w-full max-w-xl bg-surface border border-line rounded-xl shadow-lift overflow-hidden flex flex-col"
                     >
-                        <div className="flex items-center px-4 py-3 border-b border-white/10 gap-3">
-                            <Search className="w-5 h-5 text-gray-400" aria-hidden="true" />
+                        <div className="flex items-center px-4 py-3 border-b border-line gap-3">
+                            <Search className="w-5 h-5 text-muted" aria-hidden="true" />
                             <input
                                 autoFocus
                                 type="text"
@@ -116,8 +119,8 @@ export function CommandPalette({ onAction }: CommandPaletteProps) {
                                 aria-expanded="true"
                                 aria-controls="command-palette-list"
                                 aria-activedescendant={filtered[activeIndex] ? `command-${filtered[activeIndex].id}` : undefined}
-                                className="flex-1 bg-transparent border-none outline-none text-white placeholder:text-gray-500 text-lg"
-                                placeholder="Type a command or search..."
+                                className="flex-1 bg-transparent border-none outline-none text-ink placeholder:text-muted text-base"
+                                placeholder="Type a command"
                                 value={query}
                                 onChange={(e) => {
                                     setQuery(e.target.value);
@@ -125,15 +128,12 @@ export function CommandPalette({ onAction }: CommandPaletteProps) {
                                 }}
                                 onKeyDown={handleKeyDown}
                             />
-                            <div className="flex items-center gap-1 opacity-50 text-xs font-mono">
-                                <span><Command className="w-3 h-3 inline" /></span>
-                                <span>K</span>
-                            </div>
+                            <kbd className="text-[11px] text-muted border border-line rounded px-1.5">Esc</kbd>
                         </div>
 
-                        <div id="command-palette-list" role="listbox" aria-label="Commands" className="py-2 max-h-80 overflow-y-auto custom-scrollbar">
+                        <div id="command-palette-list" role="listbox" aria-label="Commands" className="py-2 max-h-80 overflow-y-auto">
                             {filtered.length === 0 ? (
-                                <p className="px-4 py-8 text-center text-gray-500">No matching commands.</p>
+                                <p className="px-4 py-8 text-center text-muted">No matching commands.</p>
                             ) : (
                                 filtered.map((cmd, idx) => (
                                     <div
@@ -141,8 +141,7 @@ export function CommandPalette({ onAction }: CommandPaletteProps) {
                                         id={`command-${cmd.id}`}
                                         role="option"
                                         aria-selected={idx === activeIndex}
-                                        className={`px-4 py-3 mx-2 rounded-lg flex items-center justify-between cursor-pointer transition-colors ${idx === activeIndex ? 'bg-nexus-primary/20 text-white' : 'text-gray-400 hover:bg-white/5'
-                                            }`}
+                                        className={`px-3 py-2.5 mx-2 rounded-lg flex items-center justify-between cursor-pointer ${idx === activeIndex ? 'bg-airblue/10 text-ink' : 'text-ink/75'}`}
                                         onClick={() => handleSelect(cmd.id)}
                                         onMouseEnter={() => setActiveIndex(idx)}
                                     >
@@ -152,7 +151,7 @@ export function CommandPalette({ onAction }: CommandPaletteProps) {
                                         </div>
                                         <div className="flex items-center gap-2">
                                             {cmd.shortcut && (
-                                                <span className="text-xs font-mono bg-black/30 px-2 py-0.5 rounded border border-white/10 opacity-60">
+                                                <span className="text-[11px] text-muted px-1.5 rounded border border-line">
                                                     {cmd.shortcut}
                                                 </span>
                                             )}

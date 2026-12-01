@@ -3,7 +3,7 @@ Nexus Mail — Tone Learning Routes
 Passive tone profile learning and management endpoints.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from app.routes.middleware import get_current_user
 from app.services.tone_learning_service import ToneLearningService

@@ -6,10 +6,9 @@ Captures agent runs, tool invocations, memory lookups, and routing decisions.
 Stored in MongoDB for dashboard visualization and debugging.
 """
 
-import time
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, Any
+from typing import Optional
 
 from pydantic import BaseModel, Field
 

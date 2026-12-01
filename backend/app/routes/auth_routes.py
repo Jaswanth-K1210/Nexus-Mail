@@ -3,7 +3,18 @@ Nexus Mail — Auth Routes
 Google OAuth flow + consent status.
 """
 
+import html
+import json
+import secrets
+from urllib.parse import urlencode
+
+import structlog
 from fastapi import APIRouter, HTTPException, Request, status, Depends, BackgroundTasks
+from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel
+
+from app.core.config import get_settings
+from app.core.redis_client import get_redis
 from app.services.auth_service import AuthService
 from app.models.schemas import AuthCallbackRequest
 from app.routes.middleware import get_current_user
@@ -11,6 +22,20 @@ from app.core.security import create_access_token
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 auth_service = AuthService()
+logger = structlog.get_logger(__name__)
+
+
+async def run_initial_sync(user_id: str):
+    """Sync and process the newest emails right after sign-in (web or phone)."""
+    from app.services.gmail_service import GmailService
+    from app.ai_worker.pipeline import ProcessingPipeline
+    try:
+        logger.info("Starting immediate background sync after login", user_id=user_id)
+        await GmailService().sync_emails(user_id)
+        await ProcessingPipeline().process_unprocessed_emails(user_id, limit=20)
+        logger.info("Immediate background sync complete", user_id=user_id)
+    except Exception as e:
+        logger.error("Failed immediate background sync", user_id=user_id, error=str(e))
 
 
 @router.get("/google/url")
@@ -51,26 +76,7 @@ async def google_callback(request: Request, body: AuthCallbackRequest, backgroun
             user_agent=user_agent or body.user_agent,
         )
 
-        # Trigger immediate background sync
-        from app.services.gmail_service import GmailService
-        from app.ai_worker.pipeline import ProcessingPipeline
-        import asyncio
-        from structlog import get_logger
-        
-        async def run_initial_sync(user_id: str):
-            logger = get_logger(__name__)
-            try:
-                logger.info("Starting immediate background sync after login", user_id=user_id)
-                svc = GmailService()
-                pipe = ProcessingPipeline()
-                await svc.sync_emails(user_id)
-                await pipe.process_unprocessed_emails(user_id, limit=20)
-                logger.info("Immediate background sync complete", user_id=user_id)
-            except Exception as e:
-                logger.error("Failed immediate background sync", user_id=user_id, error=str(e))
-                
-        user_id = result["user"]["id"]
-        background_tasks.add_task(run_initial_sync, user_id)
+        background_tasks.add_task(run_initial_sync, result["user"]["id"])
 
         return result
 
@@ -110,3 +116,83 @@ async def consent_status(user: dict = Depends(get_current_user)):
     """
     result = await auth_service.get_consent_status(user["user_id"])
     return result
+
+
+# ─── Phone app sign-in bridge ───
+# Google rejects custom-scheme redirects on a web OAuth client, so Google redirects to this backend
+# (https), the backend signs the user in, then hands the app a one-time code over nexusmail://.
+# The JWT never appears in a URL: on Android another app can register the same scheme.
+
+APP_REDIRECT = "nexusmail://auth"
+STATE_TTL = 600  # seconds the user has to finish Google sign-in
+CODE_TTL = 60  # seconds the app has to exchange the one-time code
+
+
+class MobileExchangeRequest(BaseModel):
+    code: str
+
+
+def _back_to_app(**params) -> HTMLResponse:
+    """A page that opens the app. Plain 302s to custom schemes are flaky in Android Custom Tabs."""
+    url = html.escape(f"{APP_REDIRECT}?{urlencode(params)}", quote=True)
+    return HTMLResponse(
+        f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="refresh" content="0;url={url}"><title>Nexus Mail</title>
+<p style="font-family:system-ui;text-align:center;margin-top:30vh">
+<a href="{url}">Return to Nexus Mail</a></p>""",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/mobile/start")
+async def mobile_start(consent: bool = False):
+    """The app opens this in an auth browser after the user accepts the terms in the app."""
+    redirect_uri = get_settings().google_mobile_redirect_uri
+    if not redirect_uri:
+        raise HTTPException(status_code=503, detail="Phone sign-in is not configured on this server")
+    if not consent:
+        raise HTTPException(status_code=400, detail="Terms and conditions acceptance required")
+    state = secrets.token_urlsafe(32)
+    await get_redis().set(f"mobile_oauth_state:{state}", json.dumps({"consent": True}), ex=STATE_TTL)
+    return RedirectResponse(auth_service.get_authorization_url(state=state, redirect_uri=redirect_uri))
+
+
+@router.get("/mobile/callback")
+async def mobile_callback(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    if error:
+        return _back_to_app(error=error[:64])
+    saved = await get_redis().getdel(f"mobile_oauth_state:{state}") if state else None
+    if not saved or not code:
+        return _back_to_app(error="invalid_state")
+    try:
+        result = await auth_service.handle_callback(
+            code=code,
+            state=state,
+            consent_given=json.loads(saved).get("consent", False),
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            redirect_uri=get_settings().google_mobile_redirect_uri,
+        )
+    except Exception as e:
+        logger.error("Mobile OAuth callback failed", error=str(e))
+        return _back_to_app(error="auth_failed")
+
+    background_tasks.add_task(run_initial_sync, result["user"]["id"])
+    one_time = secrets.token_urlsafe(32)
+    await get_redis().set(f"mobile_auth_code:{one_time}", json.dumps(result), ex=CODE_TTL)
+    return _back_to_app(code=one_time)
+
+
+@router.post("/mobile/exchange")
+async def mobile_exchange(body: MobileExchangeRequest):
+    """Swap the one-time code for the sign-in result (JWT + user). Works once, within CODE_TTL."""
+    saved = await get_redis().getdel(f"mobile_auth_code:{body.code}")
+    if not saved:
+        raise HTTPException(status_code=400, detail="Invalid or expired code")
+    return json.loads(saved)

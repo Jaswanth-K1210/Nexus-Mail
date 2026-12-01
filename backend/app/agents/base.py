@@ -15,11 +15,14 @@ import time
 import uuid
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from pydantic import BaseModel, Field
 
 import structlog
+
+if TYPE_CHECKING:  # avoid a circular import at runtime
+    from app.agents.state import WorkflowState
 
 logger = structlog.get_logger(__name__)
 

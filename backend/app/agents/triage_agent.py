@@ -12,7 +12,7 @@ Produces structured reasoning about WHY an email was classified a certain way.
 
 import time
 
-from app.agents.base import BaseAgent, AgentResult, AgentStatus
+from app.agents.base import BaseAgent, AgentResult
 from app.agents.state import WorkflowState
 
 import structlog
@@ -117,7 +117,7 @@ class TriageAgent(BaseAgent):
         elif is_cold and priority_score < 30:
             decision = f"Cold sender, low priority → category '{category}', recommend skip"
         elif classification.get("is_meeting_invitation"):
-            decision = f"Meeting invitation detected → routing to Meeting Intelligence Agent"
+            decision = "Meeting invitation detected → routing to Meeting Intelligence Agent"
         else:
             decision = f"Standard triage → category '{category}', priority {priority_score}/100"
 

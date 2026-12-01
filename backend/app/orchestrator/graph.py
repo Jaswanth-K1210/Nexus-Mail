@@ -21,7 +21,7 @@ Graph Structure:
 import asyncio
 from datetime import datetime, timezone
 
-from app.agents.base import AgentResult, AgentStatus
+from app.agents.base import AgentResult
 from app.agents.state import WorkflowState, EmailContext, UserContext, ExecutionStatus
 from app.agents.registry import get_agent_registry
 from app.memory.store import get_memory_store

@@ -222,19 +222,12 @@ export function MeetingAlerts() {
         return null;
     }
 
-    // Greeting
-    const hour = new Date().getHours();
-    const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-
     return (
-        <div className="flex flex-col gap-4">
-            <p className="text-sm text-nexus-textMuted">{greeting}! You have pending meeting approvals.</p>
-
-            <h3 className="text-xl font-semibold text-white/90 flex items-center gap-2">
-                <Calendar className="w-5 h-5 text-nexus-primary" />
-                Pending Meeting Approvals
-                <span className="text-xs font-mono bg-nexus-primary/20 text-nexus-primary px-2 py-0.5 rounded-full">{alerts.length}</span>
-            </h3>
+        <section className="flex flex-col gap-3 mb-6" aria-labelledby="meeting-requests">
+            <h2 id="meeting-requests" className="text-sm font-semibold text-ink flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-airblue" />
+                Meeting requests to answer <span className="text-muted font-normal">{alerts.length}</span>
+            </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {alerts.map(alert => {
@@ -246,26 +239,24 @@ export function MeetingAlerts() {
                     const summaryLine = `${proposedDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at ${proposedDate.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}${alert.email_subject ? ` — ${alert.email_subject.slice(0, 50)}` : ''}`;
 
                     return (
-                        <div key={alert.id} className="glass-panel p-4 flex flex-col justify-between border-blue-400/20 shadow-[0_0_15px_rgba(96,165,250,0.05)] relative overflow-hidden">
-                            <div className="absolute top-0 right-0 w-24 h-24 bg-blue-400/10 blur-2xl rounded-full pointer-events-none"></div>
+                        <div key={alert.id} className="panel p-4 flex flex-col justify-between">
 
                             <div>
                                 <div className="flex items-start justify-between mb-2">
                                     <h4 className="font-medium text-white max-w-[80%] truncate">{senderDisplay}</h4>
                                     <div className="flex items-center gap-1.5">
                                         {isBusy && (
-                                            <span className="text-[10px] font-semibold bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded flex items-center gap-1">
+                                            <span className="text-[10px] font-semibold bg-red-500/20 text-red-700 dark:text-red-400 px-1.5 py-0.5 rounded flex items-center gap-1">
                                                 <AlertTriangle className="w-3 h-3" /> Busy
                                             </span>
                                         )}
-                                        <span className="text-xs font-mono bg-blue-500/20 text-blue-400 px-2 py-1 rounded">Proposal</span>
                                     </div>
                                 </div>
 
                                 {/* One-line meeting summary */}
                                 <p className="text-sm text-white/80 mb-1 line-clamp-1">{summaryLine}</p>
 
-                                <p className="text-xs text-white/50 mb-3 flex items-center gap-2">
+                                <p className="text-xs text-muted mb-3 flex items-center gap-2">
                                     <Clock className="w-3.5 h-3.5 opacity-50" />
                                     {alert.duration_min} min
                                     {alert.meeting_platform && <span className="opacity-60">• {alert.meeting_platform}</span>}
@@ -273,7 +264,7 @@ export function MeetingAlerts() {
 
                                 {/* Conflict warning */}
                                 {isBusy && alert.conflicts.length > 0 && (
-                                    <div className="mb-3 p-2 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-300">
+                                    <div className="mb-3 p-2 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-700 dark:text-red-300">
                                         <span className="font-semibold">Conflict:</span> {alert.conflicts[0].title} ({new Date(alert.conflicts[0].start).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} - {new Date(alert.conflicts[0].end).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })})
                                     </div>
                                 )}
@@ -283,14 +274,14 @@ export function MeetingAlerts() {
                                 <button
                                     disabled={actionLoading === alert.id}
                                     onClick={() => handleAccept(alert)}
-                                    className="flex-1 py-2 px-3 bg-nexus-primary/20 hover:bg-nexus-primary/30 text-nexus-primary text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-1"
+                                    className="btn btn-primary flex-1"
                                 >
                                     {actionLoading === alert.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Accept
                                 </button>
                                 <button
                                     disabled={actionLoading === alert.id}
                                     onClick={() => handleDeclineClick(alert)}
-                                    className="flex-1 py-2 px-3 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-1"
+                                    className="btn flex-1"
                                 >
                                     <X className="w-4 h-4" /> Decline
                                 </button>
@@ -302,10 +293,10 @@ export function MeetingAlerts() {
 
             {/* ─── Conflict Popup (busy user approves new meeting) ─── */}
             {conflictPopup && (
-                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/60">
+                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-ink/40">
                     <div className="absolute inset-0" onClick={() => setConflictPopup(null)} />
-                    <div className="relative glass-panel p-6 max-w-md w-full border-amber-500/30 shadow-[0_0_30px_rgba(245,166,35,0.1)]">
-                        <h3 className="text-lg font-semibold text-amber-400 flex items-center gap-2 mb-4">
+                    <div className="relative glass-panel p-6 max-w-md w-full border-amber-500/30">
+                        <h3 className="text-lg font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-2 mb-4">
                             <AlertTriangle className="w-5 h-5" /> Already Scheduled Meeting
                         </h3>
                         <p className="text-sm text-white/80 mb-3">
@@ -313,27 +304,27 @@ export function MeetingAlerts() {
                         </p>
                         <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 mb-4">
                             <p className="text-sm font-medium text-white">{conflictPopup.conflict.title}</p>
-                            <p className="text-xs text-white/60 mt-1">
+                            <p className="text-xs text-muted mt-1">
                                 {new Date(conflictPopup.conflict.start).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} — {new Date(conflictPopup.conflict.end).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                             </p>
                         </div>
-                        <p className="text-xs text-white/60 mb-4">How would you like to handle this conflict?</p>
+                        <p className="text-xs text-muted mb-4">How would you like to handle this conflict?</p>
                         <div className="flex flex-col gap-2">
                             <button
                                 onClick={() => handleResolveConflict(conflictPopup.alertId, 'reschedule_old')}
-                                className="w-full py-2 px-3 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
+                                className="w-full py-2 px-3 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
                             >
                                 <RefreshCw className="w-4 h-4" /> Reschedule Old Meeting
                             </button>
                             <button
                                 onClick={() => handleResolveConflict(conflictPopup.alertId, 'reschedule_new')}
-                                className="w-full py-2 px-3 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
+                                className="w-full py-2 px-3 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
                             >
                                 <RefreshCw className="w-4 h-4" /> Reschedule New Meeting
                             </button>
                             <button
                                 onClick={() => handleResolveConflict(conflictPopup.alertId, 'remove_old')}
-                                className="w-full py-2 px-3 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
+                                className="w-full py-2 px-3 bg-red-500/10 hover:bg-red-500/20 text-red-700 dark:text-red-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
                             >
                                 <X className="w-4 h-4" /> Remove Old Meeting
                             </button>
@@ -345,7 +336,7 @@ export function MeetingAlerts() {
                             </button>
                             <button
                                 onClick={() => setConflictPopup(null)}
-                                className="w-full py-2 px-3 bg-white/5 hover:bg-white/10 text-white/60 text-sm rounded-lg transition-colors"
+                                className="w-full py-2 px-3 bg-white/5 hover:bg-white/10 text-muted text-sm rounded-lg transition-colors"
                             >
                                 Cancel
                             </button>
@@ -356,10 +347,10 @@ export function MeetingAlerts() {
 
             {/* ─── Decline Popup (reason selection + draft preview) ─── */}
             {declinePopup && (
-                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/60">
+                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-ink/40">
                     <div className="absolute inset-0" onClick={cancelDecline} />
-                    <div className="relative glass-panel p-6 max-w-md w-full border-red-500/30 shadow-[0_0_30px_rgba(239,68,68,0.1)]">
-                        <h3 className="text-lg font-semibold text-red-400 flex items-center gap-2 mb-4">
+                    <div className="relative glass-panel p-6 max-w-md w-full border-red-500/30">
+                        <h3 className="text-lg font-semibold text-red-700 dark:text-red-400 flex items-center gap-2 mb-4">
                             <X className="w-5 h-5" /> Decline Meeting
                         </h3>
 
@@ -374,11 +365,7 @@ export function MeetingAlerts() {
                                         <button
                                             key={opt.key}
                                             onClick={() => setDeclineReason(opt.key)}
-                                            className={`text-left px-3 py-2 rounded-lg border text-sm transition-colors ${
-                                                declineReason === opt.key
-                                                    ? 'border-red-500/50 bg-red-500/10 text-red-300'
-                                                    : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10'
-                                            }`}
+                                            className={`text-left px-3 py-2 rounded-lg border text-sm transition-colors ${ declineReason === opt.key ? 'border-red-500/50 bg-red-500/10 text-red-700 dark:text-red-300' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/10' }`}
                                         >
                                             {opt.label}
                                         </button>
@@ -396,18 +383,18 @@ export function MeetingAlerts() {
                                 <div className="flex items-center gap-2">
                                     <button
                                         onClick={generateDeclineDraft}
-                                        className="flex-1 py-2 px-3 bg-red-500/15 hover:bg-red-500/25 text-red-400 text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-1"
+                                        className="flex-1 py-2 px-3 bg-red-500/15 hover:bg-red-500/25 text-red-700 dark:text-red-400 text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-1"
                                     >
                                         Preview Draft
                                     </button>
-                                    <button onClick={cancelDecline} className="py-2 px-3 bg-white/5 hover:bg-white/10 text-white/60 text-sm rounded-lg transition-colors">
+                                    <button onClick={cancelDecline} className="py-2 px-3 bg-white/5 hover:bg-white/10 text-muted text-sm rounded-lg transition-colors">
                                         Cancel
                                     </button>
                                 </div>
                             </>
                         ) : (
                             <>
-                                <p className="text-xs text-white/50 mb-2">Draft reply — auto-sends in {draftCountdown}s</p>
+                                <p className="text-xs text-muted mb-2">Draft reply — auto-sends in {draftCountdown}s</p>
                                 <textarea
                                     value={declineDraft}
                                     onChange={(e) => setDeclineDraft(e.target.value)}
@@ -418,12 +405,12 @@ export function MeetingAlerts() {
                                     <button
                                         onClick={sendDecline}
                                         disabled={actionLoading === declinePopup.alertId}
-                                        className="flex-1 py-2 px-3 bg-red-500/20 hover:bg-red-500/30 text-red-400 text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-1"
+                                        className="flex-1 py-2 px-3 bg-red-500/20 hover:bg-red-500/30 text-red-700 dark:text-red-400 text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-1"
                                     >
                                         {actionLoading === declinePopup.alertId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                                         {declineReason === 'not_interested' ? "Ignore Meeting" : "Send Decline"}
                                     </button>
-                                    <button onClick={cancelDecline} className="py-2 px-3 bg-white/5 hover:bg-white/10 text-white/60 text-sm rounded-lg transition-colors">
+                                    <button onClick={cancelDecline} className="py-2 px-3 bg-white/5 hover:bg-white/10 text-muted text-sm rounded-lg transition-colors">
                                         Don't Send
                                     </button>
                                 </div>
@@ -444,9 +431,9 @@ export function MeetingAlerts() {
 
             {/* ─── Accept Popup (with reply / without reply) ─── */}
             {acceptPopup && (
-                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/60">
+                <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-ink/40">
                     <div className="absolute inset-0" onClick={() => setAcceptPopup(null)} />
-                    <div className="relative glass-panel p-6 max-w-sm w-full border-nexus-primary/30 shadow-[0_0_30px_rgba(177,158,239,0.1)]">
+                    <div className="relative glass-panel p-6 max-w-sm w-full border-nexus-primary/30">
                         <h3 className="text-lg font-semibold text-nexus-primary flex items-center gap-2 mb-4">
                             <Check className="w-5 h-5" /> Accept Meeting
                         </h3>
@@ -463,14 +450,14 @@ export function MeetingAlerts() {
                             <button
                                 disabled={actionLoading === acceptPopup.alertId}
                                 onClick={() => doAccept(acceptPopup.alertId, true)}
-                                className="w-full py-2.5 px-4 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
+                                className="w-full py-2.5 px-4 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-400 text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
                             >
                                 {actionLoading === acceptPopup.alertId ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarPlus className="w-4 h-4" />}
                                 Without Reply — Just add to calendar
                             </button>
                             <button
                                 onClick={() => setAcceptPopup(null)}
-                                className="w-full py-2 px-3 bg-white/5 hover:bg-white/10 text-white/60 text-sm rounded-lg transition-colors mt-1"
+                                className="w-full py-2 px-3 bg-white/5 hover:bg-white/10 text-muted text-sm rounded-lg transition-colors mt-1"
                             >
                                 Cancel
                             </button>
@@ -478,6 +465,6 @@ export function MeetingAlerts() {
                     </div>
                 </div>
             )}
-        </div>
+        </section>
     );
 }
